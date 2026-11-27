@@ -1562,10 +1562,10 @@ export default function MirrorChamber() {
             <div className="aurora-halo halo-2" />
 
             <div
-              className="orbital-ring ring-1"
+              className="orbital-ring orbital-ring-1"
               style={{ borderColor: ringColor }}
             />
-            <div className="orbital-ring ring-2" />
+            <div className="orbital-ring orbital-ring-2" />
 
             <div
               onClick={handleOrbClick}

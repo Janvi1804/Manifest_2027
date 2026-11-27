@@ -87,13 +87,13 @@ body {
   pointer-events: none;
 }
 
-.ring-1 {
+.orbital-ring-1 {
   width: 280px;
   height: 280px;
   border-color: rgba(0, 210, 255, 0.35);
 }
 
-.ring-2 {
+.orbital-ring-2 {
   width: 330px;
   height: 330px;
   border-color: rgba(157, 78, 221, 0.22);
