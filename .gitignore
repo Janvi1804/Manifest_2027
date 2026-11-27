@@ -1,0 +1,22 @@
+# Dependencies & virtual environments
+node_modules/
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# Next.js build output
+frontend/.next/
+frontend/out/
+
+# Environment variables & secrets
+.env
+.env.*
+!.env.example
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db

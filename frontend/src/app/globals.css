@@ -1,0 +1,233 @@
+@import "tailwindcss";
+
+:root {
+  --bg-ambient: #f6f8fc;
+  --card-bg: rgba(255, 255, 255, 0.75);
+  --card-border: rgba(226, 232, 240, 0.8);
+  --text-primary: #0f172a;
+  --text-secondary: #64748b;
+  --core-glow: #00d2ff;
+  --core-glow-alt: #9d4edd;
+}
+
+@theme inline {
+  --font-sans: var(--font-jakarta);
+  --font-outfit: var(--font-outfit);
+}
+
+body {
+  font-family: var(--font-jakarta), -apple-system, sans-serif;
+  background: radial-gradient(circle at 50% 20%, #ffffff 0%, #f0f4f9 45%, #e2e8f0 100%);
+  color: var(--text-primary);
+  overflow: hidden;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.font-outfit {
+  font-family: var(--font-outfit), sans-serif;
+}
+
+/* Ethereal Canvas Background */
+.ambient-grid {
+  background-image:
+    radial-gradient(circle at 50% 35%, rgba(0, 210, 255, 0.08) 0%, transparent 60%),
+    radial-gradient(circle at 20% 70%, rgba(157, 78, 221, 0.06) 0%, transparent 50%),
+    radial-gradient(circle at 80% 65%, rgba(59, 130, 246, 0.06) 0%, transparent 50%);
+}
+
+.glass-card {
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 10px 30px -5px rgba(15, 23, 42, 0.05), 0 0 0 1px rgba(226, 232, 240, 0.5);
+}
+
+/* Living Holographic Core */
+.mirror-core-container {
+  position: relative;
+  width: 320px;
+  height: 320px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Ethereal Outer Aurora Halo */
+.aurora-halo {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+  filter: blur(35px);
+  transition: all 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.halo-1 {
+  width: 290px;
+  height: 290px;
+  background: radial-gradient(circle, rgba(0, 210, 255, 0.45) 0%, rgba(157, 78, 221, 0.35) 60%, transparent 75%);
+  animation: floatAura 8s ease-in-out infinite alternate;
+}
+
+.halo-2 {
+  width: 330px;
+  height: 330px;
+  background: radial-gradient(circle, rgba(236, 72, 153, 0.25) 0%, rgba(59, 130, 246, 0.2) 65%, transparent 80%);
+  animation: floatAura 12s ease-in-out infinite reverse;
+}
+
+/* Orbital Resonance Rings */
+.orbital-ring {
+  position: absolute;
+  border-radius: 50%;
+  border: 1.5px solid rgba(0, 210, 255, 0.25);
+  animation: rotateRing 25s linear infinite;
+  transition: all 0.8s ease;
+  pointer-events: none;
+}
+
+.ring-1 {
+  width: 280px;
+  height: 280px;
+  border-color: rgba(0, 210, 255, 0.35);
+}
+
+.ring-2 {
+  width: 330px;
+  height: 330px;
+  border-color: rgba(157, 78, 221, 0.22);
+  animation-direction: reverse;
+  animation-duration: 38s;
+}
+
+@keyframes rotateRing {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes floatAura {
+  0% { transform: scale(0.92) translate(-3px, -3px); opacity: 0.5; }
+  100% { transform: scale(1.08) translate(3px, 3px); opacity: 0.85; }
+}
+
+/* The Swirling Holographic Liquid Orb */
+.celestial-core {
+  width: 210px;
+  height: 210px;
+  border-radius: 50%;
+  position: relative;
+  cursor: pointer;
+  background: radial-gradient(circle at 35% 30%, #ffffff 0%, #70e1ff 25%, #00b4d8 50%, #4361ee 72%, #7209b7 90%, #3a0ca3 100%);
+  box-shadow:
+    inset 10px 10px 25px rgba(255, 255, 255, 0.85),
+    inset -12px -12px 35px rgba(26, 16, 83, 0.75),
+    0 15px 45px -10px rgba(0, 180, 216, 0.4),
+    0 0 65px rgba(114, 9, 183, 0.25);
+  transition: all 0.6s cubic-bezier(0.16, 1, 0.3, 1);
+  overflow: hidden;
+}
+
+.celestial-core::before {
+  content: '';
+  position: absolute;
+  inset: -20px;
+  border-radius: 50%;
+  background: conic-gradient(from 45deg at 50% 50%,
+    rgba(0, 210, 255, 0.7) 0deg,
+    rgba(59, 130, 246, 0.85) 90deg,
+    rgba(157, 78, 221, 0.9) 180deg,
+    rgba(236, 72, 153, 0.75) 270deg,
+    rgba(0, 210, 255, 0.7) 360deg);
+  filter: blur(14px);
+  mix-blend-mode: color-dodge;
+  animation: swirlFluid 16s linear infinite;
+}
+
+.celestial-core::after {
+  content: '';
+  position: absolute;
+  top: 10%;
+  left: 18%;
+  width: 70px;
+  height: 40px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(255, 255, 255, 0.85) 0%, rgba(255, 255, 255, 0) 70%);
+  transform: rotate(-35deg);
+  pointer-events: none;
+}
+
+@keyframes swirlFluid {
+  0% { transform: rotate(0deg) scale(1); }
+  50% { transform: rotate(180deg) scale(1.08); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+
+/* Orb Dynamic States */
+.core-idle {
+  animation: orbIdlePulse 6s ease-in-out infinite;
+}
+
+.core-listening {
+  animation: orbListeningRipple 2s ease-in-out infinite;
+  box-shadow:
+    inset 12px 12px 30px rgba(255, 255, 255, 0.95),
+    inset -12px -12px 30px rgba(16, 185, 129, 0.6),
+    0 15px 50px rgba(16, 185, 129, 0.45),
+    0 0 80px rgba(0, 210, 255, 0.35);
+}
+
+.core-speaking {
+  animation: orbSpeakingSwirl 1.2s ease-in-out infinite alternate;
+  box-shadow:
+    inset 15px 15px 35px rgba(255, 255, 255, 0.95),
+    inset -15px -15px 40px rgba(114, 9, 183, 0.7),
+    0 20px 60px rgba(157, 78, 221, 0.5),
+    0 0 90px rgba(0, 210, 255, 0.45);
+}
+
+.core-interrupted {
+  animation: orbInterruptedFlash 0.35s ease-out;
+}
+
+@keyframes orbIdlePulse {
+  0%, 100% { transform: scale(1) translateY(0); }
+  50% { transform: scale(1.035) translateY(-5px); }
+}
+
+@keyframes orbListeningRipple {
+  0%, 100% { transform: scale(1.02); }
+  50% { transform: scale(1.07); }
+}
+
+@keyframes orbSpeakingSwirl {
+  0% { transform: scale(1.03) rotate(-2deg); }
+  100% { transform: scale(1.12) rotate(3deg); }
+}
+
+@keyframes orbInterruptedFlash {
+  0% { transform: scale(1.15); filter: brightness(1.35) saturate(1.4); }
+  100% { transform: scale(1); filter: brightness(1); }
+}
+
+/* Elegant Sound Wave Bars */
+.wave-bar {
+  width: 3.5px;
+  border-radius: 9999px;
+  background: linear-gradient(to top, #00b4d8, #7209b7);
+  transition: height 0.12s ease;
+}
+
+/* Custom Sleek Scrollbar */
+::-webkit-scrollbar {
+  width: 5px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.3);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.5);
+}

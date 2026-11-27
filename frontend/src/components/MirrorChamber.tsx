@@ -1,0 +1,1859 @@
+"use client";
+
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  ManifestationModal,
+  ProfileModal,
+  TelemetryModal,
+} from "@/components/ChamberModals";
+import type {
+  CeremonyContext,
+  ChatMessage,
+  CoreState,
+  EmotionFeedback,
+  ManifestationBoardData,
+  ProsodyTelemetry,
+  StatusColor,
+  TrajectoryRecord,
+  TurnApiResponse,
+} from "@/types/manifest";
+
+const STAGE_NAMES: Record<number, string> = {
+  1: "1. Welcome Ritual",
+  2: "2. 2026 Feat & Pride",
+  3: "3. 2027 Audacity Gap",
+  4: "4. The Movie & Character",
+  5: "5. Grounding Proof",
+  6: "6. Sacred Mirror",
+  7: "7. Ceremonial Close",
+};
+
+const STAGE1_GREETING =
+  "Welcome. A few minutes to dream out loud about your 2027. Before we begin, who are we speaking with today?";
+
+const STT_DOMAIN_CORPUS = new Set([
+  "janvi",
+  "sovereign",
+  "calmly",
+  "terrace",
+  "sunlit",
+  "fearlessly",
+  "drained",
+  "delivered",
+  "stayed",
+  "set",
+  "boundaries",
+  "quiet",
+  "ocean",
+  "creator",
+  "architect",
+  "manifest",
+  "confident",
+  "exhausted",
+  "proud",
+  "peace",
+  "truth",
+  "alone",
+  "scratch",
+  "kuch",
+  "nahi",
+  "independent",
+  "launched",
+  "freedom",
+]);
+
+const STATUS_DOT_COLORS: Record<StatusColor, string> = {
+  cyan: "bg-cyan-500",
+  emerald: "bg-emerald-500",
+  purple: "bg-purple-500",
+  amber: "bg-amber-500",
+  rose: "bg-rose-500",
+  slate: "bg-slate-500",
+};
+
+const VOICE_OPTIONS = [
+  { value: "en-US-AndrewNeural", label: "Andrew (Warm Male)" },
+  { value: "en-US-AvaNeural", label: "Ava (Warm Female)" },
+  { value: "en-US-EmmaNeural", label: "Emma (Gentle Female)" },
+  { value: "en-IN-NeerjaNeural", label: "Neerja (Indian Female)" },
+  { value: "en-US-BrianNeural", label: "Brian (Calm Male)" },
+  { value: "hi-IN-MadhurNeural", label: "Madhur (Hindi / Hinglish)" },
+];
+
+interface SpeechRecognitionAlternativeLike {
+  transcript: string;
+  confidence?: number;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  length: number;
+  [index: number]: SpeechRecognitionAlternativeLike;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: SpeechRecognitionResultLike;
+  };
+}
+
+interface SpeechRecognitionInstanceLike {
+  continuous: boolean;
+  interimResults: boolean;
+  maxAlternatives: number;
+  lang: string;
+  onstart: (() => void) | null;
+  onspeechstart: (() => void) | null;
+  onspeechend: (() => void) | null;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+function createSessionId(): string {
+  return `sess_${Math.random().toString(36).substring(2, 11)}_${Date.now()}`;
+}
+
+function pickBestAlternative(result: SpeechRecognitionResultLike): string {
+  if (!result || result.length <= 1) return result[0]?.transcript || "";
+  const top = result[0];
+  if ((top.confidence || 1) >= 0.85) return top.transcript;
+  let bestText = top.transcript;
+  let bestScore = -1;
+  for (let j = 0; j < result.length; j++) {
+    const alt = result[j];
+    const words = (alt.transcript || "").toLowerCase().match(/\b[a-z]+\b/g) || [];
+    const corpusHits = words.reduce(
+      (acc, w) => acc + (STT_DOMAIN_CORPUS.has(w) ? 1 : 0),
+      0
+    );
+    const score = (alt.confidence || 0.5) + corpusHits * 0.25;
+    if (score > bestScore) {
+      bestScore = score;
+      bestText = alt.transcript;
+    }
+  }
+  return bestText;
+}
+
+function cleanSttTranscript(text: string): string {
+  return text
+    .replace(/\bsaid boundaries\b/gi, "set boundaries")
+    .replace(/\bstate calm\b/gi, "stayed calm")
+    .replace(/\bdeliver it on time\b/gi, "delivered it on time")
+    .replace(/\bdream my energy\b/gi, "drained my energy")
+    .replace(/\b(sunlet|sun let)\b/gi, "sunlit")
+    .replace(/\bfelessly\b/gi, "fearlessly")
+    .replace(/\bquite (rooftop|ocean|cafe|morning|studio)\b/gi, "quiet $1")
+    .replace(/\bKamli\b/g, "calmly")
+    .replace(/\bsaw him\b/gi, "sovereign")
+    .replace(/\bhe am\b/gi, "hey I am")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export default function MirrorChamber() {
+  // UI State
+  const [isCallActive, setIsCallActive] = useState(false);
+  const [isSessionPaused, setIsSessionPaused] = useState(false);
+  const [isMuted, setIsMuted] = useState(false);
+  const [isHeroSpeaking, setIsHeroSpeaking] = useState(false);
+  const [isCeremonyFinished, setIsCeremonyFinished] = useState(false);
+  const [currentStage, setCurrentStage] = useState(1);
+  const [selectedVoice, setSelectedVoice] = useState("en-US-AndrewNeural");
+  const [coreState, setCoreState] = useState<CoreState>("core-idle");
+  const [statusLabel, setStatusLabel] = useState("Ready to Begin Ceremony");
+  const [statusColor, setStatusColor] = useState<StatusColor>("cyan");
+  const [ringColor, setRingColor] = useState<string>("rgba(0, 210, 255, 0.35)");
+  const [wpmValue, setWpmValue] = useState<number>(135);
+  const [prosody, setProsody] = useState<ProsodyTelemetry | null>(null);
+  const [trajectory, setTrajectory] = useState<TrajectoryRecord[]>([]);
+  const [board, setBoard] = useState<ManifestationBoardData>({});
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [showWelcomeIntro, setShowWelcomeIntro] = useState(true);
+  const [chatText, setChatText] = useState("");
+  const [chatPlaceholder, setChatPlaceholder] = useState(
+    "Type a thought or speak freely..."
+  );
+
+  const [context, setContext] = useState<CeremonyContext>({
+    user_name: "",
+    preferred_language: "English / Hinglish",
+    characterNameIdea: "",
+    pride2026: "",
+    pride2027: "",
+    coreQualities: [],
+  });
+
+  // Modals
+  const [boardOpen, setBoardOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [telemetryOpen, setTelemetryOpen] = useState(false);
+
+  // Mutable Refs for async callbacks & Web Speech / Audio / VAD
+  const isCallActiveRef = useRef(false);
+  const isSessionPausedRef = useRef(false);
+  const isMutedRef = useRef(false);
+  const isHeroSpeakingRef = useRef(false);
+  const isCeremonyFinishedRef = useRef(false);
+  const isTurnInFlightRef = useRef(false);
+  const currentStageRef = useRef(1);
+  const selectedVoiceRef = useRef("en-US-AndrewNeural");
+  const currentVoiceRateRef = useRef("+0%");
+  const currentVoicePitchRef = useRef("+0Hz");
+  const currentSessionIdRef = useRef<string>("");
+  const contextRef = useRef<CeremonyContext>(context);
+
+  const recognitionRef = useRef<SpeechRecognitionInstanceLike | null>(null);
+  const isRecognitionRunningRef = useRef(false);
+  const isRecognitionStartingRef = useRef(false);
+  const recognitionStartTimestampRef = useRef(0);
+  const lastHeroSpeechEndedAtRef = useRef(0);
+  const restartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const speechDebounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const accumulatedTranscriptRef = useRef("");
+  const lastInterimTranscriptRef = useRef("");
+  const utteranceStartTimeRef = useRef(0);
+
+  const currentAudioRef = useRef<HTMLAudioElement | null>(null);
+  const pausedHeroAudioRef = useRef<HTMLAudioElement | null>(null);
+  const sharedAudioElRef = useRef<HTMLAudioElement | null>(null);
+  const audioSafetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const preloadedGreetingBlobUrlRef = useRef<string | null>(null);
+  const isGreetingPreloadingRef = useRef(false);
+
+  const currentTurnAbortControllerRef = useRef<AbortController | null>(null);
+  const whisperEnabledRef = useRef(false);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const vadAudioCtxRef = useRef<(AudioContext & { _analyser?: AnalyserNode }) | null>(
+    null
+  );
+  const vadRafIdRef = useRef<number | null>(null);
+  const vadHasSpeechRef = useRef(false);
+  const vadSilenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const whisperRecordingStartRef = useRef(0);
+  const idleCheckinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const idleCheckinSentRef = useRef(false);
+
+  const dialogueContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    contextRef.current = context;
+  }, [context]);
+
+  useEffect(() => {
+    if (dialogueContainerRef.current) {
+      dialogueContainerRef.current.scrollTop =
+        dialogueContainerRef.current.scrollHeight;
+    }
+  }, [messages]);
+
+  const updateStatus = useCallback((text: string, color: StatusColor) => {
+    setStatusLabel(text);
+    setStatusColor(color);
+  }, []);
+
+  const appendMessage = useCallback(
+    (
+      speaker: "hero" | "user",
+      text: string,
+      wasInterrupted = false,
+      stageName = ""
+    ) => {
+      setShowWelcomeIntro(false);
+      const timeStr = new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          speaker,
+          text,
+          timestamp: timeStr,
+          wasInterrupted,
+          stageName,
+        },
+      ]);
+    },
+    []
+  );
+
+  const clearIdleCheckinTimer = useCallback(() => {
+    if (idleCheckinTimerRef.current) {
+      clearTimeout(idleCheckinTimerRef.current);
+      idleCheckinTimerRef.current = null;
+    }
+  }, []);
+
+  const stopAudio = useCallback(() => {
+    if (audioSafetyTimerRef.current) {
+      clearTimeout(audioSafetyTimerRef.current);
+      audioSafetyTimerRef.current = null;
+    }
+    if (currentAudioRef.current) {
+      currentAudioRef.current.pause();
+      currentAudioRef.current.currentTime = 0;
+      currentAudioRef.current = null;
+    }
+    isHeroSpeakingRef.current = false;
+    setIsHeroSpeaking(false);
+  }, []);
+
+  const stopRecognitionSafe = useCallback(() => {
+    clearIdleCheckinTimer();
+    if (restartTimerRef.current) {
+      clearTimeout(restartTimerRef.current);
+      restartTimerRef.current = null;
+    }
+    if (vadSilenceTimerRef.current) {
+      clearTimeout(vadSilenceTimerRef.current);
+      vadSilenceTimerRef.current = null;
+    }
+    if (vadRafIdRef.current) {
+      cancelAnimationFrame(vadRafIdRef.current);
+      vadRafIdRef.current = null;
+    }
+    vadHasSpeechRef.current = false;
+    if (
+      mediaRecorderRef.current &&
+      mediaRecorderRef.current.state === "recording"
+    ) {
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {}
+    }
+    isRecognitionStartingRef.current = false;
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop();
+      } catch {}
+    }
+    isRecognitionRunningRef.current = false;
+  }, [clearIdleCheckinTimer]);
+
+  const stopWhisperStream = useCallback(() => {
+    stopRecognitionSafe();
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => t.stop());
+      mediaStreamRef.current = null;
+    }
+    if (vadAudioCtxRef.current) {
+      try {
+        vadAudioCtxRef.current.close();
+      } catch {}
+      vadAudioCtxRef.current = null;
+    }
+  }, [stopRecognitionSafe]);
+
+  const preloadStage1Greeting = useCallback(async () => {
+    if (preloadedGreetingBlobUrlRef.current || isGreetingPreloadingRef.current)
+      return;
+    isGreetingPreloadingRef.current = true;
+    try {
+      const ttsUrl = `/api/tts?text=${encodeURIComponent(
+        STAGE1_GREETING
+      )}&voice=${encodeURIComponent(
+        selectedVoiceRef.current
+      )}&rate=${encodeURIComponent("+0%")}&pitch=${encodeURIComponent("+0Hz")}`;
+      const resp = await fetch(ttsUrl);
+      if (resp.ok) {
+        const blob = await resp.blob();
+        preloadedGreetingBlobUrlRef.current = URL.createObjectURL(blob);
+      }
+    } catch {
+    } finally {
+      isGreetingPreloadingRef.current = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!currentSessionIdRef.current) {
+      currentSessionIdRef.current = createSessionId();
+    }
+    preloadStage1Greeting();
+    fetch("/api/stt/status")
+      .then((r) => r.json())
+      .then((d) => {
+        whisperEnabledRef.current = Boolean(d.whisper_enabled);
+      })
+      .catch(() => {
+        whisperEnabledRef.current = false;
+      });
+
+    return () => {
+      stopAudio();
+      stopWhisperStream();
+      if (preloadedGreetingBlobUrlRef.current) {
+        try {
+          URL.revokeObjectURL(preloadedGreetingBlobUrlRef.current);
+        } catch {}
+      }
+    };
+  }, [preloadStage1Greeting, stopAudio, stopWhisperStream]);
+
+  // Forward declarations via refs so mutual recursion between STT, playSpeech, sendTurn stays clean
+  const startRecognitionSafeRef = useRef<() => void>(() => {});
+  const startWhisperListeningRef = useRef<() => Promise<void>>(async () => {});
+  const playSpeechRef = useRef<
+    (
+      text: string,
+      onPlayCallback?: (() => void) | null,
+      audioBase64?: string | null,
+      directAudioUrl?: string | null
+    ) => Promise<void>
+  >(async () => {});
+
+  const endCall = useCallback(() => {
+    isCallActiveRef.current = false;
+    isSessionPausedRef.current = false;
+    setIsCallActive(false);
+    setIsSessionPaused(false);
+    pausedHeroAudioRef.current = null;
+    isTurnInFlightRef.current = false;
+    accumulatedTranscriptRef.current = "";
+    lastInterimTranscriptRef.current = "";
+    if (speechDebounceTimerRef.current) {
+      clearTimeout(speechDebounceTimerRef.current);
+      speechDebounceTimerRef.current = null;
+    }
+    if (currentTurnAbortControllerRef.current) {
+      try {
+        currentTurnAbortControllerRef.current.abort();
+      } catch {}
+      currentTurnAbortControllerRef.current = null;
+    }
+    stopAudio();
+    stopWhisperStream();
+
+    try {
+      fetch("/api/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: currentSessionIdRef.current }),
+      }).catch(() => {});
+    } catch {}
+
+    setCoreState("core-idle");
+    updateStatus(
+      isCeremonyFinishedRef.current ? "Ceremony Complete ✦" : "Ceremony Closed",
+      isCeremonyFinishedRef.current ? "emerald" : "slate"
+    );
+  }, [stopAudio, stopWhisperStream, updateStatus]);
+
+  const scheduleIdleCheckin = useCallback(() => {
+    clearIdleCheckinTimer();
+    if (
+      idleCheckinSentRef.current ||
+      !isCallActiveRef.current ||
+      isMutedRef.current ||
+      isHeroSpeakingRef.current ||
+      isTurnInFlightRef.current ||
+      isCeremonyFinishedRef.current
+    )
+      return;
+
+    idleCheckinTimerRef.current = setTimeout(() => {
+      idleCheckinTimerRef.current = null;
+      if (
+        idleCheckinSentRef.current ||
+        vadHasSpeechRef.current ||
+        !isCallActiveRef.current ||
+        isMutedRef.current ||
+        isHeroSpeakingRef.current ||
+        isTurnInFlightRef.current ||
+        isCeremonyFinishedRef.current
+      )
+        return;
+
+      idleCheckinSentRef.current = true;
+      stopRecognitionSafe();
+      const checkMsg =
+        "Hey, are you still there? Take your time — or you can say skip whenever you're ready.";
+      appendMessage("hero", checkMsg, false, STAGE_NAMES[currentStageRef.current]);
+      playSpeechRef.current(checkMsg);
+    }, 12000);
+  }, [appendMessage, clearIdleCheckinTimer, stopRecognitionSafe]);
+
+  const applyTurnResponse = useCallback(
+    (data: TurnApiResponse) => {
+      if (data.session_id) {
+        currentSessionIdRef.current = data.session_id;
+      }
+      currentStageRef.current = data.current_stage;
+      setCurrentStage(data.current_stage);
+
+      if (data.user_name) {
+        const nextName = data.user_name;
+        setContext((prev) => ({ ...prev, user_name: nextName }));
+      }
+
+      if (data.emotion) {
+        const em: EmotionFeedback = data.emotion;
+        document.documentElement.style.setProperty("--core-glow", em.color);
+        setRingColor(em.color);
+        currentVoiceRateRef.current = em.voice_rate || "+0%";
+        currentVoicePitchRef.current = em.voice_pitch || "+0Hz";
+      }
+
+      if (data.prosody) {
+        setWpmValue(data.prosody.wpm);
+        setProsody(data.prosody);
+      }
+
+      if (data.trajectory) {
+        setTrajectory(data.trajectory);
+      }
+
+      if (data.manifestation_board) {
+        setBoard(data.manifestation_board);
+      }
+
+      playSpeechRef.current(
+        data.hero_response,
+        () => {
+          appendMessage("hero", data.hero_response, false, data.stage_name || "");
+        },
+        data.audio_base64 || null
+      );
+
+      if (data.is_finished) {
+        isCeremonyFinishedRef.current = true;
+        setIsCeremonyFinished(true);
+        stopRecognitionSafe();
+      }
+    },
+    [appendMessage, stopRecognitionSafe]
+  );
+
+  const sendTurn = useCallback(
+    async (
+      userMessage: string,
+      wasInterrupted: boolean,
+      durationSec = 0.0,
+      isManualText = false
+    ) => {
+      if (isCeremonyFinishedRef.current && userMessage) return;
+      if (isTurnInFlightRef.current && !wasInterrupted) return;
+
+      isTurnInFlightRef.current = true;
+      accumulatedTranscriptRef.current = "";
+      lastInterimTranscriptRef.current = "";
+      if (whisperEnabledRef.current) {
+        stopRecognitionSafe();
+      }
+      if (speechDebounceTimerRef.current) {
+        clearTimeout(speechDebounceTimerRef.current);
+        speechDebounceTimerRef.current = null;
+      }
+
+      if (userMessage) {
+        appendMessage("user", userMessage, wasInterrupted);
+      }
+
+      setCoreState("core-idle");
+      updateStatus("Hero is sensing emotion & prosody...", "purple");
+
+      if (currentTurnAbortControllerRef.current) {
+        try {
+          currentTurnAbortControllerRef.current.abort();
+        } catch {}
+      }
+      const controller = new AbortController();
+      currentTurnAbortControllerRef.current = controller;
+
+      try {
+        const resp = await fetch("/api/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            session_id: currentSessionIdRef.current,
+            user_message: userMessage,
+            was_interrupted: wasInterrupted,
+            current_stage: currentStageRef.current,
+            voice: selectedVoiceRef.current,
+            context: contextRef.current,
+            audio_duration_sec: durationSec,
+          }),
+        });
+
+        if (!isCallActiveRef.current && !isManualText) {
+          isTurnInFlightRef.current = false;
+          return;
+        }
+
+        const data: TurnApiResponse = await resp.json();
+        applyTurnResponse(data);
+      } catch (err: unknown) {
+        if (err instanceof Error && err.name === "AbortError") {
+          isTurnInFlightRef.current = false;
+          return;
+        }
+        console.error("Chat turn error:", err);
+        updateStatus("Connection reconnecting...", "cyan");
+        isTurnInFlightRef.current = false;
+      }
+    },
+    [appendMessage, applyTurnResponse, stopRecognitionSafe, updateStatus]
+  );
+
+  const sendVoiceTurn = useCallback(
+    async (audioBlob: Blob, mimeType: string, durationSec = 0.0) => {
+      if (
+        isCeremonyFinishedRef.current ||
+        !isCallActiveRef.current ||
+        isTurnInFlightRef.current
+      )
+        return;
+
+      isTurnInFlightRef.current = true;
+      setCoreState("core-idle");
+      updateStatus("Thinking with you...", "purple");
+      const thinkingPulseTimer = setTimeout(() => {
+        if (
+          isTurnInFlightRef.current &&
+          isCallActiveRef.current &&
+          !isHeroSpeakingRef.current
+        ) {
+          updateStatus("Still thinking with you...", "cyan");
+        }
+      }, 1800);
+
+      if (currentTurnAbortControllerRef.current) {
+        try {
+          currentTurnAbortControllerRef.current.abort();
+        } catch {}
+      }
+      const controller = new AbortController();
+      currentTurnAbortControllerRef.current = controller;
+
+      try {
+        const qs = new URLSearchParams({
+          session_id: currentSessionIdRef.current,
+          current_stage: String(currentStageRef.current),
+          voice: selectedVoiceRef.current,
+          audio_duration_sec: String(durationSec),
+          user_name: contextRef.current.user_name || "",
+        });
+        const resp = await fetch(`/api/voice-turn?${qs.toString()}`, {
+          method: "POST",
+          headers: { "Content-Type": mimeType },
+          signal: controller.signal,
+          body: audioBlob,
+        });
+        clearTimeout(thinkingPulseTimer);
+
+        if (!isCallActiveRef.current) {
+          isTurnInFlightRef.current = false;
+          return;
+        }
+        const data: TurnApiResponse = await resp.json();
+        if (data.empty_speech || !data.user_transcript) {
+          isTurnInFlightRef.current = false;
+          if (
+            isCallActiveRef.current &&
+            !isHeroSpeakingRef.current &&
+            !isCeremonyFinishedRef.current
+          ) {
+            startWhisperListeningRef.current();
+          }
+          return;
+        }
+
+        appendMessage("user", data.user_transcript, false);
+        applyTurnResponse(data);
+      } catch (err: unknown) {
+        clearTimeout(thinkingPulseTimer);
+        if (err instanceof Error && err.name === "AbortError") {
+          isTurnInFlightRef.current = false;
+          return;
+        }
+        console.warn("Voice turn error:", err);
+        isTurnInFlightRef.current = false;
+        if (
+          isCallActiveRef.current &&
+          !isHeroSpeakingRef.current &&
+          !isCeremonyFinishedRef.current
+        ) {
+          startWhisperListeningRef.current();
+        }
+      }
+    },
+    [appendMessage, applyTurnResponse, updateStatus]
+  );
+
+  const initWhisperVAD = useCallback(async (): Promise<boolean> => {
+    if (mediaStreamRef.current) return true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          sampleRate: 16000,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      mediaStreamRef.current = stream;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      const ctx = new AudioCtx() as AudioContext & { _analyser?: AnalyserNode };
+      if (ctx.state === "suspended") {
+        await ctx.resume();
+      }
+      const source = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 1024;
+      source.connect(analyser);
+      ctx._analyser = analyser;
+      vadAudioCtxRef.current = ctx;
+      return true;
+    } catch (e) {
+      console.warn("Whisper mic fallback to WebSpeech:", e);
+      whisperEnabledRef.current = false;
+      return false;
+    }
+  }, []);
+
+  const initSpeechRecognition = useCallback(() => {
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionInstanceLike;
+      webkitSpeechRecognition?: new () => SpeechRecognitionInstanceLike;
+    };
+    const SpeechRecognition =
+      win.SpeechRecognition || win.webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      updateStatus(
+        "Speech Recognition requires Chrome/Edge. (You can also type below)",
+        "amber"
+      );
+      return;
+    }
+
+    if (recognitionRef.current) return;
+
+    const rec = new SpeechRecognition();
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.maxAlternatives = 3;
+    rec.lang = "en-US";
+
+    rec.onstart = () => {
+      isRecognitionStartingRef.current = false;
+      isRecognitionRunningRef.current = true;
+      if (!isHeroSpeakingRef.current) {
+        setCoreState("core-listening");
+        updateStatus("Hero is listening... (Speak freely)", "emerald");
+      }
+      utteranceStartTimeRef.current = Date.now();
+    };
+
+    rec.onspeechstart = () => {
+      if (isHeroSpeakingRef.current) return;
+      setCoreState("core-listening");
+      updateStatus("Hearing your voice...", "cyan");
+      if (speechDebounceTimerRef.current) {
+        clearTimeout(speechDebounceTimerRef.current);
+        speechDebounceTimerRef.current = null;
+      }
+    };
+
+    rec.onspeechend = () => {
+      if (
+        isHeroSpeakingRef.current ||
+        isTurnInFlightRef.current ||
+        isCeremonyFinishedRef.current ||
+        !isCallActiveRef.current
+      )
+        return;
+      if (speechDebounceTimerRef.current) {
+        clearTimeout(speechDebounceTimerRef.current);
+      }
+      speechDebounceTimerRef.current = setTimeout(() => {
+        if (
+          isHeroSpeakingRef.current ||
+          isTurnInFlightRef.current ||
+          isCeremonyFinishedRef.current ||
+          !isCallActiveRef.current
+        )
+          return;
+        const textToSend = cleanSttTranscript(
+          `${accumulatedTranscriptRef.current} ${lastInterimTranscriptRef.current}`
+        );
+        if (textToSend.length > 0 && /[a-zA-Z]{2,}/.test(textToSend)) {
+          const durationSec = Math.max(
+            0.5,
+            (Date.now() - utteranceStartTimeRef.current) / 1000
+          );
+          accumulatedTranscriptRef.current = "";
+          lastInterimTranscriptRef.current = "";
+          setChatPlaceholder("Type a thought or speak freely...");
+          sendTurn(textToSend, false, durationSec);
+          utteranceStartTimeRef.current = Date.now();
+        }
+      }, 1850);
+    };
+
+    rec.onresult = (event: SpeechRecognitionEventLike) => {
+      if (
+        isHeroSpeakingRef.current ||
+        isTurnInFlightRef.current ||
+        isCeremonyFinishedRef.current ||
+        !isCallActiveRef.current
+      )
+        return;
+      if (Date.now() - lastHeroSpeechEndedAtRef.current < 500) return;
+
+      let interimTranscript = "";
+      let finalTranscript = "";
+
+      for (let i = event.resultIndex; i < event.results.length; ++i) {
+        const item = event.results[i];
+        if (item.isFinal) {
+          finalTranscript += ` ${pickBestAlternative(item)}`;
+        } else {
+          interimTranscript += ` ${item[0].transcript}`;
+        }
+      }
+
+      if (finalTranscript.trim()) {
+        accumulatedTranscriptRef.current =
+          `${accumulatedTranscriptRef.current} ${finalTranscript}`.trim();
+      }
+      lastInterimTranscriptRef.current = interimTranscript.trim();
+
+      const currentText =
+        `${accumulatedTranscriptRef.current} ${interimTranscript}`.trim();
+      if (currentText) {
+        setChatPlaceholder(`Listening: "${currentText}"...`);
+        updateStatus(`Hearing: "${currentText.slice(0, 30)}..."`, "cyan");
+      }
+
+      if (currentText.length > 0) {
+        if (speechDebounceTimerRef.current) {
+          clearTimeout(speechDebounceTimerRef.current);
+        }
+        speechDebounceTimerRef.current = setTimeout(() => {
+          if (
+            isHeroSpeakingRef.current ||
+            isTurnInFlightRef.current ||
+            isCeremonyFinishedRef.current ||
+            !isCallActiveRef.current
+          )
+            return;
+          const textToSend = cleanSttTranscript(
+            `${accumulatedTranscriptRef.current} ${lastInterimTranscriptRef.current}`
+          );
+          if (textToSend.length > 0 && /[a-zA-Z]{2,}/.test(textToSend)) {
+            const durationSec = Math.max(
+              0.5,
+              (Date.now() - utteranceStartTimeRef.current) / 1000
+            );
+            accumulatedTranscriptRef.current = "";
+            lastInterimTranscriptRef.current = "";
+            setChatPlaceholder("Type a thought or speak freely...");
+            sendTurn(textToSend, false, durationSec);
+            utteranceStartTimeRef.current = Date.now();
+          }
+        }, 3200);
+      }
+    };
+
+    rec.onerror = (event: { error: string }) => {
+      isRecognitionStartingRef.current = false;
+      if (event.error === "no-speech" || event.error === "aborted") return;
+      if (event.error === "not-allowed") {
+        updateStatus(
+          "Microphone access blocked. Click lock icon in address bar to allow.",
+          "rose"
+        );
+        isCallActiveRef.current = false;
+        setIsCallActive(false);
+      }
+    };
+
+    rec.onend = () => {
+      isRecognitionRunningRef.current = false;
+      isRecognitionStartingRef.current = false;
+      if (
+        isCallActiveRef.current &&
+        !isMutedRef.current &&
+        !isHeroSpeakingRef.current &&
+        !isTurnInFlightRef.current &&
+        !isCeremonyFinishedRef.current
+      ) {
+        if (restartTimerRef.current) clearTimeout(restartTimerRef.current);
+        restartTimerRef.current = setTimeout(() => {
+          if (
+            isCallActiveRef.current &&
+            !isMutedRef.current &&
+            !isHeroSpeakingRef.current &&
+            !isTurnInFlightRef.current &&
+            !isCeremonyFinishedRef.current
+          ) {
+            recognitionRef.current = null;
+            initSpeechRecognition();
+            startRecognitionSafeRef.current();
+          }
+        }, 250);
+      }
+    };
+
+    recognitionRef.current = rec;
+  }, [sendTurn, updateStatus]);
+
+  const startWhisperListening = useCallback(async () => {
+    if (
+      !isCallActiveRef.current ||
+      isMutedRef.current ||
+      isHeroSpeakingRef.current ||
+      isTurnInFlightRef.current ||
+      isCeremonyFinishedRef.current
+    )
+      return;
+
+    const ok = await initWhisperVAD();
+    if (!ok) {
+      initSpeechRecognition();
+      startRecognitionSafeRef.current();
+      return;
+    }
+
+    const ctx = vadAudioCtxRef.current;
+    if (ctx && ctx.state === "suspended") {
+      try {
+        await ctx.resume();
+      } catch {}
+    }
+
+    if (
+      mediaRecorderRef.current &&
+      mediaRecorderRef.current.state === "recording"
+    ) {
+      vadHasSpeechRef.current = false;
+      try {
+        mediaRecorderRef.current.stop();
+      } catch {}
+    }
+
+    audioChunksRef.current = [];
+    vadHasSpeechRef.current = false;
+    whisperRecordingStartRef.current = Date.now();
+
+    const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+      ? "audio/webm;codecs=opus"
+      : MediaRecorder.isTypeSupported("audio/mp4")
+      ? "audio/mp4"
+      : "audio/webm";
+
+    let recorder: MediaRecorder;
+    try {
+      recorder = new MediaRecorder(mediaStreamRef.current!, {
+        mimeType,
+        audioBitsPerSecond: 16000,
+      });
+    } catch {
+      recorder = new MediaRecorder(mediaStreamRef.current!, { mimeType });
+    }
+    mediaRecorderRef.current = recorder;
+
+    recorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) audioChunksRef.current.push(e.data);
+    };
+
+    recorder.onstop = async () => {
+      if (
+        !isCallActiveRef.current ||
+        isCeremonyFinishedRef.current ||
+        !vadHasSpeechRef.current ||
+        audioChunksRef.current.length === 0
+      )
+        return;
+      const blob = new Blob(audioChunksRef.current, { type: mimeType });
+      audioChunksRef.current = [];
+      if (blob.size < 1400) {
+        if (
+          isCallActiveRef.current &&
+          !isHeroSpeakingRef.current &&
+          !isTurnInFlightRef.current &&
+          !isCeremonyFinishedRef.current
+        ) {
+          startWhisperListening();
+        }
+        return;
+      }
+      const durationSec = Math.max(
+        0.5,
+        (Date.now() - whisperRecordingStartRef.current) / 1000
+      );
+      await sendVoiceTurn(blob, mimeType, durationSec);
+    };
+
+    recorder.start(250);
+    setCoreState("core-listening");
+    updateStatus("Hero is listening (Whisper HD)... (Speak freely)", "emerald");
+    scheduleIdleCheckin();
+
+    const analyser = ctx?._analyser;
+    if (!analyser) return;
+    const buf = new Uint8Array(analyser.fftSize);
+    let speechCandidateStart = 0;
+
+    const monitorVolume = () => {
+      if (
+        !isCallActiveRef.current ||
+        isMutedRef.current ||
+        isHeroSpeakingRef.current ||
+        isTurnInFlightRef.current ||
+        isCeremonyFinishedRef.current ||
+        !mediaRecorderRef.current ||
+        mediaRecorderRef.current.state !== "recording"
+      ) {
+        return;
+      }
+
+      analyser.getByteTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) {
+        const v = (buf[i] - 128) / 128;
+        sum += v * v;
+      }
+      const rms = Math.sqrt(sum / buf.length);
+
+      if (rms > 0.02) {
+        if (!speechCandidateStart) speechCandidateStart = Date.now();
+        if (!vadHasSpeechRef.current && Date.now() - speechCandidateStart >= 250) {
+          vadHasSpeechRef.current = true;
+          idleCheckinSentRef.current = false;
+          clearIdleCheckinTimer();
+          utteranceStartTimeRef.current = Date.now();
+          updateStatus("Hearing your voice (Whisper HD)...", "cyan");
+        }
+        if (vadSilenceTimerRef.current) {
+          clearTimeout(vadSilenceTimerRef.current);
+          vadSilenceTimerRef.current = null;
+        }
+      } else {
+        speechCandidateStart = 0;
+        if (vadHasSpeechRef.current && !vadSilenceTimerRef.current) {
+          vadSilenceTimerRef.current = setTimeout(() => {
+            vadSilenceTimerRef.current = null;
+            if (
+              mediaRecorderRef.current &&
+              mediaRecorderRef.current.state === "recording"
+            ) {
+              mediaRecorderRef.current.stop();
+            }
+          }, 1400);
+        }
+      }
+      vadRafIdRef.current = requestAnimationFrame(monitorVolume);
+    };
+    vadRafIdRef.current = requestAnimationFrame(monitorVolume);
+  }, [
+    clearIdleCheckinTimer,
+    initSpeechRecognition,
+    initWhisperVAD,
+    scheduleIdleCheckin,
+    sendVoiceTurn,
+    updateStatus,
+  ]);
+
+  const startRecognitionSafe = useCallback(() => {
+    if (
+      !isCallActiveRef.current ||
+      isMutedRef.current ||
+      isHeroSpeakingRef.current ||
+      isCeremonyFinishedRef.current
+    )
+      return;
+
+    if (whisperEnabledRef.current) {
+      startWhisperListening();
+      return;
+    }
+
+    if (
+      isRecognitionStartingRef.current &&
+      Date.now() - recognitionStartTimestampRef.current > 2500
+    ) {
+      isRecognitionStartingRef.current = false;
+    }
+    if (isRecognitionRunningRef.current || isRecognitionStartingRef.current)
+      return;
+    if (!recognitionRef.current) initSpeechRecognition();
+    if (!recognitionRef.current) return;
+
+    isRecognitionStartingRef.current = true;
+    recognitionStartTimestampRef.current = Date.now();
+    try {
+      recognitionRef.current.start();
+    } catch (err: unknown) {
+      isRecognitionStartingRef.current = false;
+      if (err instanceof Error && err.name === "InvalidStateError") {
+        setTimeout(() => {
+          if (
+            isCallActiveRef.current &&
+            !isMutedRef.current &&
+            !isCeremonyFinishedRef.current &&
+            !isRecognitionRunningRef.current &&
+            !isRecognitionStartingRef.current
+          ) {
+            recognitionRef.current = null;
+            initSpeechRecognition();
+            startRecognitionSafe();
+          }
+        }, 300);
+      }
+    }
+  }, [initSpeechRecognition, startWhisperListening]);
+
+  const playSpeech = useCallback(
+    async (
+      text: string,
+      onPlayCallback: (() => void) | null = null,
+      audioBase64: string | null = null,
+      directAudioUrl: string | null = null
+    ) => {
+      stopAudio();
+      stopRecognitionSafe();
+      isHeroSpeakingRef.current = true;
+      setIsHeroSpeaking(true);
+      setCoreState("core-speaking");
+      updateStatus("Hero is speaking...", "purple");
+
+      let messageRendered = false;
+      const revealMessage = () => {
+        if (!messageRendered && onPlayCallback) {
+          messageRendered = true;
+          onPlayCallback();
+        }
+      };
+
+      try {
+        const audioUrl = directAudioUrl
+          ? directAudioUrl
+          : audioBase64
+          ? `data:audio/mpeg;base64,${audioBase64}`
+          : `/api/tts?text=${encodeURIComponent(
+              text
+            )}&voice=${encodeURIComponent(
+              selectedVoiceRef.current
+            )}&rate=${encodeURIComponent(
+              currentVoiceRateRef.current
+            )}&pitch=${encodeURIComponent(currentVoicePitchRef.current)}`;
+
+        const audio = sharedAudioElRef.current || new Audio();
+        currentAudioRef.current = audio;
+        audio.src = audioUrl;
+
+        audio.onplay = () => {
+          revealMessage();
+        };
+
+        const finishHeroTurn = () => {
+          if (audioSafetyTimerRef.current) {
+            clearTimeout(audioSafetyTimerRef.current);
+            audioSafetyTimerRef.current = null;
+          }
+          revealMessage();
+          isHeroSpeakingRef.current = false;
+          setIsHeroSpeaking(false);
+          isTurnInFlightRef.current = false;
+          lastHeroSpeechEndedAtRef.current = Date.now();
+          accumulatedTranscriptRef.current = "";
+          lastInterimTranscriptRef.current = "";
+          if (speechDebounceTimerRef.current) {
+            clearTimeout(speechDebounceTimerRef.current);
+            speechDebounceTimerRef.current = null;
+          }
+
+          if (isCeremonyFinishedRef.current) {
+            endCall();
+          } else if (isCallActiveRef.current) {
+            setCoreState("core-listening");
+            updateStatus("Hero is listening... (Speak freely)", "emerald");
+            utteranceStartTimeRef.current = Date.now();
+            setTimeout(
+              () => {
+                if (
+                  isCallActiveRef.current &&
+                  !isMutedRef.current &&
+                  !isHeroSpeakingRef.current &&
+                  !isTurnInFlightRef.current &&
+                  !isCeremonyFinishedRef.current
+                ) {
+                  if (whisperEnabledRef.current) {
+                    startWhisperListening();
+                  } else {
+                    recognitionRef.current = null;
+                    initSpeechRecognition();
+                    startRecognitionSafe();
+                  }
+                }
+              },
+              whisperEnabledRef.current ? 600 : 200
+            );
+          } else {
+            setCoreState("core-idle");
+            updateStatus("Ready", "slate");
+          }
+        };
+
+        audio.onended = finishHeroTurn;
+        audioSafetyTimerRef.current = setTimeout(() => {
+          if (isHeroSpeakingRef.current) {
+            finishHeroTurn();
+          }
+        }, 25000);
+
+        audio.onerror = () => {
+          revealMessage();
+          isHeroSpeakingRef.current = false;
+          setIsHeroSpeaking(false);
+          isTurnInFlightRef.current = false;
+          setCoreState("core-listening");
+          if (isCallActiveRef.current) startRecognitionSafe();
+        };
+
+        await audio.play();
+      } catch {
+        revealMessage();
+        isHeroSpeakingRef.current = false;
+        setIsHeroSpeaking(false);
+        isTurnInFlightRef.current = false;
+        setCoreState("core-listening");
+        if (isCallActiveRef.current) startRecognitionSafe();
+      }
+    },
+    [
+      endCall,
+      initSpeechRecognition,
+      startRecognitionSafe,
+      startWhisperListening,
+      stopAudio,
+      stopRecognitionSafe,
+      updateStatus,
+    ]
+  );
+
+  useEffect(() => {
+    startRecognitionSafeRef.current = startRecognitionSafe;
+    startWhisperListeningRef.current = startWhisperListening;
+    playSpeechRef.current = playSpeech;
+  }, [playSpeech, startRecognitionSafe, startWhisperListening]);
+
+  const unlockSharedAudio = () => {
+    if (!sharedAudioElRef.current) {
+      sharedAudioElRef.current = new Audio();
+    }
+    try {
+      sharedAudioElRef.current.src =
+        "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA";
+      sharedAudioElRef.current
+        .play()
+        .then(() => {
+          sharedAudioElRef.current?.pause();
+        })
+        .catch(() => {});
+    } catch {}
+  };
+
+  const triggerBargeIn = () => {
+    stopAudio();
+    setCoreState("core-interrupted");
+    setTimeout(() => {
+      setCoreState("core-listening");
+      updateStatus("Hero is listening... (Speak freely)", "emerald");
+      startRecognitionSafe();
+    }, 300);
+  };
+
+  const startCall = async () => {
+    currentSessionIdRef.current = createSessionId();
+    currentStageRef.current = 1;
+    setCurrentStage(1);
+    setContext((prev) => ({ ...prev, user_name: "" }));
+    setMessages([]);
+    setShowWelcomeIntro(false);
+    isCeremonyFinishedRef.current = false;
+    setIsCeremonyFinished(false);
+    isSessionPausedRef.current = false;
+    setIsSessionPaused(false);
+    pausedHeroAudioRef.current = null;
+    setBoard({});
+    setTrajectory([]);
+
+    isCallActiveRef.current = true;
+    setIsCallActive(true);
+    setCoreState("core-idle");
+    updateStatus("Connecting to Hero...", "purple");
+    unlockSharedAudio();
+
+    if (whisperEnabledRef.current) {
+      await initWhisperVAD();
+    } else {
+      initSpeechRecognition();
+      startRecognitionSafe();
+    }
+
+    if (preloadedGreetingBlobUrlRef.current) {
+      playSpeech(
+        STAGE1_GREETING,
+        () => {
+          appendMessage("hero", STAGE1_GREETING, false, "OPEN");
+        },
+        null,
+        preloadedGreetingBlobUrlRef.current
+      );
+    } else {
+      await sendTurn("", false, 0.0);
+    }
+  };
+
+  const pauseCall = () => {
+    isCallActiveRef.current = false;
+    setIsCallActive(false);
+    isSessionPausedRef.current = true;
+    setIsSessionPaused(true);
+    isTurnInFlightRef.current = false;
+    accumulatedTranscriptRef.current = "";
+    lastInterimTranscriptRef.current = "";
+
+    if (speechDebounceTimerRef.current) {
+      clearTimeout(speechDebounceTimerRef.current);
+      speechDebounceTimerRef.current = null;
+    }
+    if (currentTurnAbortControllerRef.current) {
+      try {
+        currentTurnAbortControllerRef.current.abort();
+      } catch {}
+      currentTurnAbortControllerRef.current = null;
+    }
+
+    const audio = currentAudioRef.current;
+    if (audio && !audio.paused && !audio.ended) {
+      if (audioSafetyTimerRef.current) {
+        clearTimeout(audioSafetyTimerRef.current);
+        audioSafetyTimerRef.current = null;
+      }
+      audio.pause();
+      pausedHeroAudioRef.current = audio;
+      isHeroSpeakingRef.current = false;
+      setIsHeroSpeaking(false);
+    } else {
+      pausedHeroAudioRef.current = null;
+      stopAudio();
+    }
+    stopWhisperStream();
+
+    setCoreState("core-idle");
+    updateStatus("Ceremony Paused", "slate");
+  };
+
+  const resumeCall = () => {
+    isCallActiveRef.current = true;
+    setIsCallActive(true);
+    isSessionPausedRef.current = false;
+    setIsSessionPaused(false);
+
+    if (pausedHeroAudioRef.current) {
+      const audioToResume = pausedHeroAudioRef.current;
+      pausedHeroAudioRef.current = null;
+      currentAudioRef.current = audioToResume;
+      isHeroSpeakingRef.current = true;
+      setIsHeroSpeaking(true);
+      setCoreState("core-speaking");
+      updateStatus("Hero is speaking...", "purple");
+      audioToResume.play().catch(() => {
+        isHeroSpeakingRef.current = false;
+        setIsHeroSpeaking(false);
+        setCoreState("core-listening");
+        updateStatus("Hero is listening... (Speak freely)", "emerald");
+        initSpeechRecognition();
+        startRecognitionSafe();
+      });
+      return;
+    }
+
+    setCoreState("core-listening");
+    updateStatus("Hero is listening... (Speak freely)", "emerald");
+    utteranceStartTimeRef.current = Date.now();
+    initSpeechRecognition();
+    startRecognitionSafe();
+  };
+
+  const toggleCall = () => {
+    if (isCallActive) {
+      pauseCall();
+    } else if (isSessionPaused && !isCeremonyFinished) {
+      resumeCall();
+    } else {
+      startCall();
+    }
+  };
+
+  const toggleMute = () => {
+    const nextMuted = !isMuted;
+    isMutedRef.current = nextMuted;
+    setIsMuted(nextMuted);
+    if (nextMuted) {
+      stopRecognitionSafe();
+    } else if (isCallActiveRef.current && !isHeroSpeakingRef.current) {
+      startRecognitionSafe();
+    }
+  };
+
+  const handleOrbClick = () => {
+    if (!isCallActive) {
+      startCall();
+    } else if (isHeroSpeaking) {
+      triggerBargeIn();
+    }
+  };
+
+  const handleVoiceSelectChange = (newVoice: string) => {
+    const voice = newVoice || "en-US-AndrewNeural";
+    selectedVoiceRef.current = voice;
+    setSelectedVoice(voice);
+    if (preloadedGreetingBlobUrlRef.current) {
+      try {
+        URL.revokeObjectURL(preloadedGreetingBlobUrlRef.current);
+      } catch {}
+      preloadedGreetingBlobUrlRef.current = null;
+    }
+    isGreetingPreloadingRef.current = false;
+    preloadStage1Greeting();
+  };
+
+  const handleSendText = (e: React.FormEvent) => {
+    e.preventDefault();
+    const val = chatText.trim();
+    if (!val) return;
+    setChatText("");
+    setShowWelcomeIntro(false);
+
+    if (isCeremonyFinishedRef.current) {
+      isCeremonyFinishedRef.current = false;
+      setIsCeremonyFinished(false);
+      currentStageRef.current = 1;
+      setCurrentStage(1);
+      currentSessionIdRef.current = createSessionId();
+    }
+    const wasInterrupted = isHeroSpeakingRef.current;
+    if (isHeroSpeakingRef.current) triggerBargeIn();
+    sendTurn(val, wasInterrupted, 0.0, true);
+  };
+
+  return (
+    <>
+      {/* TOP AMBIENT STATUS & TELEMETRY BAR */}
+      <header className="h-16 border-b border-slate-200/80 bg-white/75 backdrop-blur-xl px-6 flex items-center justify-between z-30 shadow-sm shrink-0">
+        {/* Brand */}
+        <div className="flex items-center space-x-3.5">
+          <div className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-cyan-400 via-blue-500 to-purple-600 p-[1.5px] shadow-md shadow-cyan-500/15">
+            <div className="w-full h-full bg-white rounded-[14px] flex items-center justify-center">
+              <span className="font-outfit text-transparent bg-clip-text bg-gradient-to-tr from-blue-600 to-purple-600 font-extrabold text-sm">
+                M
+              </span>
+            </div>
+          </div>
+          <div>
+            <div className="flex items-center space-x-2">
+              <h1 className="font-outfit text-sm font-bold tracking-tight text-slate-800">
+                MANIFEST 2027
+              </h1>
+              <span className="text-[10px] font-semibold uppercase tracking-wider text-cyan-700 bg-cyan-50 px-2.5 py-0.5 rounded-full border border-cyan-200/60">
+                Prosody &amp; Arc Aware
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-400 font-medium">
+              Hero • Conscious Human Mirror
+            </p>
+          </div>
+        </div>
+
+        {/* Stage Stepper (Center Pill) */}
+        <div className="hidden lg:flex items-center space-x-4 bg-slate-100/80 border border-slate-200/70 px-4 py-1.5 rounded-full text-xs shadow-inner">
+          <div className="flex items-center space-x-2 text-[11px]">
+            <span className="text-slate-500 font-medium">Ceremony:</span>
+            <span className="text-purple-700 font-semibold tracking-tight">
+              {STAGE_NAMES[currentStage] || `Stage ${currentStage}`}
+            </span>
+          </div>
+          <div className="flex items-center space-x-1.5">
+            {Array.from({ length: 7 }).map((_, idx) =>
+              idx < currentStage ? (
+                <span
+                  key={idx}
+                  className="w-2 h-2 rounded-full bg-purple-600 ring-2 ring-purple-400/30"
+                />
+              ) : (
+                <span
+                  key={idx}
+                  className="w-1.5 h-1.5 rounded-full bg-slate-300"
+                />
+              )
+            )}
+          </div>
+        </div>
+
+        {/* Right Controls: Quote + Modal Triggers */}
+        <div className="flex items-center space-x-2">
+          <div className="hidden xl:flex items-center space-x-2 bg-gradient-to-r from-purple-500/10 via-blue-500/10 to-cyan-500/10 border border-purple-200/70 px-4 py-1.5 rounded-full shadow-2xs">
+            <span className="text-purple-600 text-xs">✦</span>
+            <span className="text-xs font-medium italic text-slate-600 tracking-tight">
+              &ldquo;What you seek in 2027 is already alive within you.&rdquo;
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setBoardOpen(true)}
+            className="text-xs font-semibold text-slate-600 hover:text-purple-700 bg-white/90 border border-slate-200 px-3 py-1.5 rounded-xl transition cursor-pointer"
+          >
+            ✦ Board
+          </button>
+          <button
+            type="button"
+            onClick={() => setProfileOpen(true)}
+            className="text-xs font-semibold text-slate-600 hover:text-cyan-700 bg-white/90 border border-slate-200 px-3 py-1.5 rounded-xl transition cursor-pointer"
+          >
+            👤 Profile
+          </button>
+          <button
+            type="button"
+            onClick={() => setTelemetryOpen(true)}
+            className="text-xs font-semibold text-slate-600 hover:text-blue-700 bg-white/90 border border-slate-200 px-3 py-1.5 rounded-xl transition cursor-pointer"
+          >
+            📊 Arc
+          </button>
+        </div>
+      </header>
+
+      {/* MAIN BESPOKE WORKSPACE */}
+      <main className="flex-1 flex flex-col md:flex-row overflow-hidden relative p-4 md:p-6 gap-6">
+        {/* LEFT: ETHEREAL HOLO CORE CHAMBER */}
+        <section className="w-full md:w-[48%] lg:w-[45%] flex flex-col items-center justify-between glass-card rounded-3xl p-6 md:p-8 relative overflow-hidden shadow-xl">
+          {/* Chamber Top Header Pill */}
+          <div className="flex items-center space-x-2.5 bg-white/90 border border-slate-200 px-4 py-1.5 rounded-full text-xs shadow-xs">
+            <span
+              className={`w-2.5 h-2.5 rounded-full ${STATUS_DOT_COLORS[statusColor]} animate-pulse`}
+            />
+            <span className="text-slate-700 tracking-tight font-semibold">
+              {statusLabel}
+            </span>
+          </div>
+
+          {/* Living Holographic Core Centerpiece */}
+          <div className="mirror-core-container my-auto">
+            <div className="aurora-halo halo-1" />
+            <div className="aurora-halo halo-2" />
+
+            <div
+              className="orbital-ring ring-1"
+              style={{ borderColor: ringColor }}
+            />
+            <div className="orbital-ring ring-2" />
+
+            <div
+              onClick={handleOrbClick}
+              className={`celestial-core ${coreState}`}
+              title="Click to speak or interrupt"
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") handleOrbClick();
+              }}
+            />
+
+            <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-40 transition-opacity">
+              <div className="flex items-center space-x-1.5">
+                <div className="wave-bar h-4" />
+                <div className="wave-bar h-8" />
+                <div className="wave-bar h-14" />
+                <div className="wave-bar h-6" />
+                <div className="wave-bar h-12" />
+                <div className="wave-bar h-16" />
+                <div className="wave-bar h-7" />
+              </div>
+            </div>
+          </div>
+
+          {/* Integrated Tactile Controls Pill */}
+          <div className="w-full max-w-sm flex items-center justify-between bg-white/95 border border-slate-200/90 px-4 py-3 rounded-2xl shadow-md">
+            <button
+              type="button"
+              onClick={toggleMute}
+              className="flex items-center space-x-1.5 text-slate-600 hover:text-slate-900 transition px-2.5 py-1.5 rounded-xl hover:bg-slate-100/80 text-xs font-semibold cursor-pointer"
+            >
+              <svg
+                className={`w-4 h-4 ${
+                  isMuted ? "text-rose-500" : "text-cyan-600"
+                }`}
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"
+                />
+              </svg>
+              <span>{isMuted ? "Unmute" : "Mute"}</span>
+            </button>
+
+            <div className="flex items-center space-x-1.5">
+              <button
+                type="button"
+                onClick={toggleCall}
+                className={`flex items-center space-x-2 ${
+                  isCallActive
+                    ? "bg-gradient-to-r from-amber-500 to-orange-500 shadow-amber-500/25"
+                    : "bg-gradient-to-r from-cyan-500 via-blue-600 to-purple-600 shadow-blue-500/25"
+                } hover:opacity-95 text-white px-4 py-2.5 rounded-xl font-bold text-xs shadow-lg transition transform hover:scale-[1.02] active:scale-95 focus:outline-none cursor-pointer`}
+              >
+                <svg
+                  className="w-4 h-4"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  {isCallActive ? (
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2.5}
+                      d="M10 9v6m4-6v6"
+                    />
+                  ) : isSessionPaused && !isCeremonyFinished ? (
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2.2}
+                      d="M14.752 11.168l-3.197-2.132A1 1 0 0010 9.87v4.263a1 1 0 001.555.832l3.197-2.132a1 1 0 000-1.664z"
+                    />
+                  ) : (
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2.2}
+                      d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 01-3-3V5a3 3 0 116 0v6a3 3 0 01-3 3z"
+                    />
+                  )}
+                </svg>
+                <span>
+                  {isCallActive
+                    ? "Pause"
+                    : isSessionPaused && !isCeremonyFinished
+                    ? "Resume Voice Mirror"
+                    : "Start Voice Mirror"}
+                </span>
+              </button>
+
+              {(isCallActive || isSessionPaused) && (
+                <button
+                  type="button"
+                  onClick={endCall}
+                  title="Close & Reset Ceremony"
+                  className="flex items-center justify-center bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 p-2.5 rounded-xl transition focus:outline-none cursor-pointer"
+                >
+                  <svg
+                    className="w-4 h-4"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2.3}
+                      d="M6 18L18 6M6 6l12 12"
+                    />
+                  </svg>
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center space-x-1 bg-slate-100 px-2.5 py-1.5 rounded-xl text-[11px] font-medium text-slate-600">
+              <span className="text-slate-400">Pace:</span>
+              <span className="text-purple-700 font-bold font-mono">
+                {wpmValue} WPM
+              </span>
+            </div>
+          </div>
+
+          {/* Voice Selector Dropdown */}
+          <div className="w-full max-w-sm flex items-center justify-between bg-white/85 border border-slate-200/80 px-3.5 py-2 rounded-xl mt-2.5 shadow-xs text-xs">
+            <span className="text-slate-500 font-semibold flex items-center space-x-1.5">
+              <span>🎙️</span>
+              <span>Hero Voice:</span>
+            </span>
+            <select
+              value={selectedVoice}
+              onChange={(e) => handleVoiceSelectChange(e.target.value)}
+              className="bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1 text-slate-700 font-semibold text-xs focus:outline-none focus:ring-2 focus:ring-purple-400/40 cursor-pointer"
+            >
+              {VOICE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </section>
+
+        {/* RIGHT: THE LIVING REFLECTION STREAM */}
+        <section className="w-full md:w-[52%] lg:w-[55%] flex flex-col justify-between glass-card rounded-3xl overflow-hidden shadow-xl border border-white/80">
+          <div
+            ref={dialogueContainerRef}
+            className="flex-1 overflow-y-auto p-5 md:p-6 space-y-4"
+          >
+            {showWelcomeIntro && (
+              <div className="bg-gradient-to-br from-white/95 to-slate-50/90 border border-slate-200/90 rounded-2xl p-6 text-center space-y-3.5 shadow-sm">
+                <div className="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-tr from-cyan-400/20 via-blue-500/20 to-purple-600/20 border border-cyan-400/30 flex items-center justify-center text-cyan-600 font-outfit text-xl shadow-inner">
+                  ✦
+                </div>
+                <div>
+                  <h2 className="font-outfit text-base font-bold text-slate-800 tracking-tight">
+                    The 2027 Mirror Call
+                  </h2>
+                  <p className="text-xs text-slate-500 leading-relaxed max-w-md mx-auto mt-1">
+                    A conscious, empathetic space. Hero detects your vocal
+                    cadence, micro-hesitations, and 15-spectrum emotional shifts
+                    in real-time.
+                  </p>
+                </div>
+                <div className="pt-1">
+                  <span className="inline-flex items-center space-x-2 text-[11px] font-semibold text-cyan-700 bg-cyan-50 border border-cyan-200 px-3.5 py-1.5 rounded-full shadow-xs">
+                    <span className="w-2 h-2 rounded-full bg-cyan-500 animate-ping" />
+                    <span>
+                      Click &ldquo;Start Voice Mirror&rdquo; or the central orb
+                      to speak
+                    </span>
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {messages.map((msg) =>
+              msg.speaker === "hero" ? (
+                <div key={msg.id} className="transition duration-300 select-text">
+                  <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 shadow-sm space-y-2 select-text">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <div className="flex items-center space-x-2">
+                        <span className="w-2 h-2 rounded-full bg-gradient-to-r from-cyan-500 to-purple-600" />
+                        <span className="font-outfit text-slate-800 font-bold tracking-tight">
+                          HERO
+                        </span>
+                        {msg.stageName && (
+                          <span className="text-[10px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full border border-slate-200 font-medium">
+                            {msg.stageName}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-slate-400 font-mono text-[10px]">
+                        {msg.timestamp}
+                      </span>
+                    </div>
+                    <p className="text-xs text-slate-700 leading-relaxed font-normal select-text">
+                      {msg.text}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  key={msg.id}
+                  className="flex flex-col items-end space-y-1 select-text"
+                >
+                  <div className="flex items-center space-x-2 text-[11px] text-slate-400">
+                    <span className="font-mono text-[10px]">
+                      {msg.timestamp}
+                    </span>
+                    {msg.wasInterrupted && (
+                      <span className="bg-amber-100 text-amber-800 border border-amber-300 text-[10px] px-2 py-0.5 rounded-full font-bold">
+                        ⚡ Interrupted Hero
+                      </span>
+                    )}
+                    <span className="font-semibold text-slate-700">You</span>
+                  </div>
+                  <div className="bg-gradient-to-br from-cyan-500 via-blue-600 to-purple-600 text-white rounded-2xl rounded-tr-xs p-3.5 text-xs shadow-md shadow-blue-500/10 max-w-[85%] font-medium leading-relaxed select-text">
+                    {msg.text}
+                  </div>
+                </div>
+              )
+            )}
+          </div>
+
+          {/* Message Input Capsule */}
+          <div className="p-4 md:p-5 border-t border-slate-200/70 bg-white/70 backdrop-blur-md">
+            <form
+              onSubmit={handleSendText}
+              className="relative flex items-center bg-white border border-slate-200/90 focus-within:border-cyan-500/80 focus-within:ring-2 focus-within:ring-cyan-500/10 rounded-2xl p-1.5 shadow-sm transition-all"
+            >
+              <input
+                type="text"
+                value={chatText}
+                onChange={(e) => setChatText(e.target.value)}
+                placeholder={chatPlaceholder}
+                className="flex-1 bg-transparent px-4 py-2.5 text-xs text-slate-800 placeholder-slate-400 focus:outline-none font-medium"
+                autoComplete="off"
+              />
+              <button
+                type="submit"
+                className="w-9 h-9 rounded-xl bg-gradient-to-tr from-cyan-500 via-blue-600 to-purple-600 hover:opacity-95 text-white flex items-center justify-center transition transform hover:scale-105 active:scale-95 shadow-md shadow-blue-500/20 cursor-pointer"
+              >
+                <svg
+                  className="w-4 h-4 translate-x-0.5"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2.4}
+                    d="M14 5l7 7m0 0l-7 7m7-7H3"
+                  />
+                </svg>
+              </button>
+            </form>
+          </div>
+        </section>
+      </main>
+
+      {/* Modals */}
+      <ManifestationModal
+        open={boardOpen}
+        onClose={() => setBoardOpen(false)}
+        board={board}
+        currentStage={currentStage}
+      />
+      <ProfileModal
+        open={profileOpen}
+        onClose={() => setProfileOpen(false)}
+        context={context}
+        onSave={(updated) => setContext((prev) => ({ ...prev, ...updated }))}
+      />
+      <TelemetryModal
+        open={telemetryOpen}
+        onClose={() => setTelemetryOpen(false)}
+        trajectory={trajectory}
+        prosody={prosody}
+      />
+    </>
+  );
+}
