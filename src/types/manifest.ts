@@ -20,11 +20,15 @@ export interface TrajectoryRecord {
 }
 
 export interface ManifestationBoardData {
+  user_name?: string;
   character_name?: string;
   movie_scene?: string;
   pride_2026?: string;
   pride_2027?: string;
   grounding_story?: string;
+  affirmations?: string[];
+  personal_quote?: string;
+  vision_themes?: string[];
 }
 
 export interface CeremonyContext {

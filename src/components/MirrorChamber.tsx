@@ -2,11 +2,13 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import PreCallQuestionnaire from "@/components/PreCallQuestionnaire";
+import VisionBoard from "@/components/VisionBoard";
 import type {
   CeremonyContext,
   ChatMessage,
   CoreState,
   EmotionFeedback,
+  ManifestationBoardData,
   StatusColor,
   TurnApiResponse,
 } from "@/types/manifest";
@@ -163,6 +165,8 @@ export default function MirrorChamber() {
   const [statusColor, setStatusColor] = useState<StatusColor>("cyan");
   const [ringColor, setRingColor] = useState<string>("rgba(0, 210, 255, 0.35)");
   const [wpmValue, setWpmValue] = useState<number>(135);
+  const [boardData, setBoardData] = useState<ManifestationBoardData>({});
+  const [activeTab, setActiveTab] = useState<"call" | "board">("call");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [showWelcomeIntro, setShowWelcomeIntro] = useState(true);
   const [chatText, setChatText] = useState("");
@@ -491,6 +495,10 @@ export default function MirrorChamber() {
 
       if (data.prosody) {
         setWpmValue(data.prosody.wpm);
+      }
+
+      if (data.manifestation_board) {
+        setBoardData(data.manifestation_board);
       }
 
       playSpeechRef.current(
@@ -1267,6 +1275,13 @@ export default function MirrorChamber() {
     currentSessionIdRef.current = createSessionId();
     currentStageRef.current = 1;
     setCurrentStage(1);
+    setActiveTab("call");
+    setBoardData({
+      user_name: activeCtx.user_name,
+      pride_2026: activeCtx.pride2026,
+      pride_2027: activeCtx.pride2027,
+      character_name: activeCtx.characterNameIdea,
+    });
     setMessages([]);
     setShowWelcomeIntro(false);
     isCeremonyFinishedRef.current = false;
@@ -1672,12 +1687,55 @@ export default function MirrorChamber() {
           </div>
         </section>
 
-        {/* RIGHT: THE LIVING REFLECTION STREAM */}
+        {/* RIGHT: THE LIVING REFLECTION STREAM & MANIFESTATION BOARD */}
         <section className="w-full md:w-[52%] lg:w-[55%] flex flex-col justify-between glass-card rounded-3xl overflow-hidden shadow-xl border border-white/80">
+          {(isCallActive || isSessionPaused || messages.length > 0 || isCeremonyFinished) && (
+            <div className="px-5 pt-3.5 pb-2 border-b border-slate-200/60 bg-white/60 flex items-center justify-between">
+              <div className="inline-flex bg-slate-100/90 p-1 rounded-xl border border-slate-200/70">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("call")}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    activeTab === "call"
+                      ? "bg-white text-slate-800 shadow-xs"
+                      : "text-slate-500 hover:text-slate-700"
+                  }`}
+                >
+                  💬 Mirror Call
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("board")}
+                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                    activeTab === "board"
+                      ? "bg-white text-purple-700 shadow-xs"
+                      : "text-slate-500 hover:text-purple-700"
+                  }`}
+                >
+                  ✦ Manifestation Board
+                </button>
+              </div>
+              {context.user_name && (
+                <span className="text-[11px] font-semibold text-slate-500 hidden sm:inline">
+                  For {context.user_name}
+                </span>
+              )}
+            </div>
+          )}
+
           <div
             ref={dialogueContainerRef}
             className="flex-1 overflow-y-auto p-5 md:p-6 space-y-4"
           >
+            {activeTab === "board" ? (
+              <VisionBoard
+                board={boardData}
+                userName={context.user_name}
+                currentStage={currentStage}
+                onBackToCall={() => setActiveTab("call")}
+              />
+            ) : (
+              <>
             {showWelcomeIntro && (
               <PreCallQuestionnaire
                 initialContext={context}
@@ -1733,6 +1791,28 @@ export default function MirrorChamber() {
                   </div>
                 </div>
               )
+            )}
+
+            {isCeremonyFinished && (
+              <div className="bg-gradient-to-r from-purple-500/10 via-blue-500/10 to-cyan-500/10 border border-purple-200 rounded-2xl p-4 flex items-center justify-between gap-3">
+                <div>
+                  <p className="font-outfit text-xs font-bold text-slate-800">
+                    ✦ Your 2027 Manifestation Board is Ready
+                  </p>
+                  <p className="text-[11px] text-slate-600">
+                    Includes your vision images, personal affirmations &amp; quote.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("board")}
+                  className="bg-gradient-to-r from-cyan-500 to-purple-600 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-sm hover:opacity-95 transition cursor-pointer shrink-0"
+                >
+                  Open Board
+                </button>
+              </div>
+            )}
+              </>
             )}
           </div>
 

@@ -301,17 +301,21 @@ class HeroBrain:
         if qualities_str:
             extra_ctx.append(f"Core Qualities: {qualities_str}")
         extra_line = f"{' | '.join(extra_ctx)}\n" if extra_ctx else ""
+        emotion_label = emotion_meta.get("label", "Reflective")
+        pace_label = prosody_info.get("pace_label", "Centered")
         return f"""{sys_block}CONTEXT:
 User: {self.user_name or 'Friend'} | Stage: {self.current_stage} ({STAGE_NAMES.get(self.current_stage, 'OPEN')})
 Stage Goal: {STAGE_GOALS.get(self.current_stage, '')}
 {extra_line}Captured so far (DO NOT re-ask these): {captured_str}
-Emotion signal (tentative): {emotion_meta.get('label', 'Reflective')}
+Detected Emotion & Pace: {emotion_label} | {pace_label}
 Recent conversation:
 {history_str}
 Latest user message: "{user_msg}"
 
 RULES:
-- Reply in simple, warm, everyday English ONLY (2-3 friendly spoken sentences, easy to understand, zero complex words).
+- Reply in warm, deeply human, emotionally attuned English ONLY (2-3 natural spoken sentences).
+- Match the user's emotional tone: be gentle and soothing if they sound tired/vulnerable/overwhelmed, celebratory if proud, energizing if bold, and grounding if uncertain.
+- Use their name ({self.user_name or 'Friend'}) naturally and weave in their questionnaire context when asking the next question.
 - Never repeat a question already in Recent conversation.
 - If the user has no answer ("I don't know", "nothing", etc.), give 2 simple options to choose from, or mention they can say "skip".
 - For Stages 1-5, end with ONE simple question (?). For Stage 7 (CLOSE), use the exact closing statement and ask NO questions.
@@ -797,6 +801,7 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
                         hero_response = f"{hero_response.rstrip('.!')}. {stay_q}"
 
         self.history.append({"speaker": "hero", "text": hero_response})
+        self._enrich_manifestation_board(emotion_meta)
 
         return {
             "source": source,
@@ -810,3 +815,79 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
             "trajectory": self.arc_engine.get_trajectory_summary(),
             "manifestation_board": self.manifestation_data
         }
+
+    def _enrich_manifestation_board(self, emotion_meta: Dict[str, Any]) -> None:
+        """Populate personalized affirmations, quote, and vision themes from questionnaire & conversation."""
+        name = self.user_name or "Friend"
+        p26 = (self.manifestation_data.get("pride_2026") or "").strip()
+        p27 = (self.manifestation_data.get("pride_2027") or "").strip()
+        char_name = (self.manifestation_data.get("character_name") or "").strip()
+        grounding = (self.manifestation_data.get("grounding_story") or "").strip()
+        scene = (self.manifestation_data.get("movie_scene") or "").strip()
+        mood = (self.context.get("current_mood") or "").strip()
+        em_label = (emotion_meta.get("label") or "Grounded").lower()
+
+        self.manifestation_data["user_name"] = name
+
+        affirmations: List[str] = []
+        if p27:
+            affirmations.append(f"I am stepping into {p27} with calm certainty and grace.")
+        else:
+            affirmations.append("I am building a 2027 that feels deeply aligned, free, and true to me.")
+
+        if p26:
+            affirmations.append(f"My 2026 strength in {p26} is living proof that I finish what I start.")
+        elif grounding:
+            affirmations.append(f"I carry real proof within me: {grounding}.")
+        else:
+            affirmations.append("I already hold the resilience and quiet courage my future asks for.")
+
+        if char_name:
+            affirmations.append(f"I move through every room today as {char_name} — steady, sovereign, and present.")
+        elif "tired" in mood.lower() or "overwhelmed" in mood.lower() or "vulnerable" in em_label:
+            affirmations.append("I honor my pace; rest and clarity are part of my strength, never a delay.")
+        else:
+            affirmations.append("Every small, honest step I take today is quietly shaping my 2027 reality.")
+
+        if grounding and p26:
+            affirmations.append(f"I trust myself deeply — because {grounding} proved who I already am.")
+
+        if p27 and p26:
+            personal_quote = (
+                f"{name}, the same heart that carried you through {p26} in 2026 "
+                f"is already building your 2027 of {p27} — one calm, fearless day at a time."
+            )
+        elif p27:
+            personal_quote = (
+                f"{name}, what you are calling in for 2027 — {p27} — is not a distant wish; "
+                "it is already recognizing you."
+            )
+        else:
+            personal_quote = (
+                f"{name}, you do not have to force your future — simply keep showing up "
+                "as the person who never gave up on their quietest truth."
+            )
+
+        combined = f"{p27} {p26} {scene} {char_name} {mood}".lower()
+        theme_rules = [
+            ("ocean", ["ocean", "coast", "coastal", "sea", "beach", "water", "island", "wave"]),
+            ("studio", ["studio", "create", "creative", "design", "art", "build", "lab", "tech", "code", "craft", "music", "write"]),
+            ("mountain", ["mountain", "peak", "climb", "hike", "nature", "forest", "freedom", "travel", "explore"]),
+            ("city", ["city", "empire", "company", "startup", "business", "scale", "founder", "global", "stage"]),
+            ("wellness", ["health", "heal", "peace", "calm", "rest", "morning", "tea", "breath", "quiet", "balance"]),
+            ("leadership", ["lead", "sovereign", "bold", "fearless", "confident", "independent", "mentor", "impact"]),
+            ("abundance", ["wealth", "abundance", "financial", "prosperity", "success", "luxury", "home", "dream"]),
+        ]
+        themes: List[str] = []
+        for theme_key, kws in theme_rules:
+            if any(kw in combined for kw in kws):
+                themes.append(theme_key)
+        for fallback_theme in ["studio", "ocean", "wellness", "mountain"]:
+            if len(themes) >= 4:
+                break
+            if fallback_theme not in themes:
+                themes.append(fallback_theme)
+
+        self.manifestation_data["affirmations"] = affirmations
+        self.manifestation_data["personal_quote"] = personal_quote
+        self.manifestation_data["vision_themes"] = themes[:4]
