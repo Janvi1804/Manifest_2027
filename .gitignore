@@ -8,8 +8,9 @@ venv/
 env/
 
 # Next.js build output
-frontend/.next/
-frontend/out/
+.next/
+out/
+.vercel/
 
 # Environment variables & secrets
 .env

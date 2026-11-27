@@ -62,7 +62,10 @@ async def add_security_headers(request: Request, call_next):
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 if not os.path.exists(STATIC_DIR):
-    os.makedirs(STATIC_DIR, exist_ok=True)
+    try:
+        os.makedirs(STATIC_DIR, exist_ok=True)
+    except OSError:
+        pass
 
 SESSION_STORE: Dict[str, HeroBrain] = {}
 TTS_CACHE: Dict[str, bytes] = {}
