@@ -292,10 +292,19 @@ class HeroBrain:
         captured_str = " | ".join(captured_parts) if captured_parts else "None yet"
 
         sys_block = f"{MASTER_SYSTEM_PROMPT}\n\n" if include_system else ""
+        mood_str = self.context.get("current_mood", "")
+        qualities_list = self.context.get("coreQualities") or []
+        qualities_str = ", ".join(qualities_list) if isinstance(qualities_list, list) and qualities_list else ""
+        extra_ctx = []
+        if mood_str:
+            extra_ctx.append(f"Current Mood: {mood_str}")
+        if qualities_str:
+            extra_ctx.append(f"Core Qualities: {qualities_str}")
+        extra_line = f"{' | '.join(extra_ctx)}\n" if extra_ctx else ""
         return f"""{sys_block}CONTEXT:
 User: {self.user_name or 'Friend'} | Stage: {self.current_stage} ({STAGE_NAMES.get(self.current_stage, 'OPEN')})
 Stage Goal: {STAGE_GOALS.get(self.current_stage, '')}
-Captured so far (DO NOT re-ask these): {captured_str}
+{extra_line}Captured so far (DO NOT re-ask these): {captured_str}
 Emotion signal (tentative): {emotion_meta.get('label', 'Reflective')}
 Recent conversation:
 {history_str}
@@ -607,7 +616,7 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
                 bridge_q = STAGE_BRIDGE_QUESTIONS.get(self.current_stage, "")
                 hero_response = f"Totally fine, we can skip that one and keep going. {bridge_q}".strip()
 
-        # Stage 1 is the ceremonial opening (Ask Name if not provided)
+        # Stage 1 is the ceremonial opening (Ask Name if not provided, or welcome with questionnaire context)
         elif self.current_stage == 1:
             if not self.user_name and not user_msg_clean:
                 hero_response = (
@@ -615,6 +624,56 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
                     "Before we start, what name should we call you?"
                 )
                 self.current_stage = 1
+            elif self.user_name and not user_msg_clean:
+                mood = self.context.get("current_mood", "").strip()
+                p26 = self.manifestation_data.get("pride_2026", "").strip()
+                p27 = self.manifestation_data.get("pride_2027", "").strip()
+                char_name = self.manifestation_data.get("character_name", "").strip()
+
+                mood_ack = ""
+                if mood:
+                    mood_lower = mood.lower()
+                    if "overwhelmed" in mood_lower or "tired" in mood_lower:
+                        mood_ack = "Take a slow, easy breath — there is zero rush here today. "
+                    elif "crossroads" in mood_lower:
+                        mood_ack = "Being at a crossroads takes honesty, and we can take this one step at a time. "
+                    elif "determined" in mood_lower or "fired" in mood_lower:
+                        mood_ack = "We love that focused energy you're bringing in today. "
+                    elif "calm" in mood_lower:
+                        mood_ack = "That grounded stillness you're carrying is the best place to dream from. "
+                    else:
+                        mood_ack = "We love that hopeful energy you're bringing in today. "
+
+                if p26 and p27:
+                    char_ref = f" as {char_name}" if char_name else ""
+                    hero_response = (
+                        f"Welcome, {self.user_name}. {mood_ack}"
+                        f"First, honoring your 2026 pride in {p26} — that took real heart. "
+                        f"And looking at your 2027 dream of {p27}{char_ref}: picture it like a movie scene. "
+                        "What does an ordinary morning in that 2027 life look and feel like for you?"
+                    )
+                    self.current_stage = 4
+                elif p26:
+                    hero_response = (
+                        f"Welcome, {self.user_name}. {mood_ack}"
+                        f"Honoring your 2026 pride in {p26} — that is something real to carry forward. "
+                        "Now looking ahead to the end of 2027, what do you want to feel most audaciously proud of?"
+                    )
+                    self.current_stage = 3
+                elif p27:
+                    hero_response = (
+                        f"Welcome, {self.user_name}. {mood_ack}"
+                        f"We see your 2027 vision of {p27}. Before we step into that scene, "
+                        "what is one moment from 2026 you still feel quietly proud of?"
+                    )
+                    self.current_stage = 2
+                else:
+                    hero_response = (
+                        f"Welcome, {self.user_name}. {mood_ack}"
+                        "Let's take a few minutes to dream out loud about your 2027. "
+                        "Looking back at 2026 first, what's one thing from that year you feel proud of?"
+                    )
+                    self.current_stage = 2
             elif not self.user_name and user_msg_clean:
                 extracted_name = self._extract_name(user_msg_clean)
                 if extracted_name:

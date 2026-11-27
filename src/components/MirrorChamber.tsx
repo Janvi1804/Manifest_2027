@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import PreCallQuestionnaire from "@/components/PreCallQuestionnaire";
 import type {
   CeremonyContext,
   ChatMessage,
@@ -171,7 +172,8 @@ export default function MirrorChamber() {
 
   const [context, setContext] = useState<CeremonyContext>({
     user_name: "",
-    preferred_language: "English / Hinglish",
+    preferred_language: "English",
+    current_mood: "Hopeful & Dreaming",
     characterNameIdea: "",
     pride2026: "",
     pride2027: "",
@@ -1255,11 +1257,16 @@ export default function MirrorChamber() {
     }, 300);
   };
 
-  const startCall = async () => {
+  const startCall = async (overrideContext?: CeremonyContext) => {
+    const activeCtx = overrideContext || contextRef.current;
+    if (overrideContext) {
+      contextRef.current = overrideContext;
+      setContext(overrideContext);
+    }
+
     currentSessionIdRef.current = createSessionId();
     currentStageRef.current = 1;
     setCurrentStage(1);
-    setContext((prev) => ({ ...prev, user_name: "" }));
     setMessages([]);
     setShowWelcomeIntro(false);
     isCeremonyFinishedRef.current = false;
@@ -1281,7 +1288,7 @@ export default function MirrorChamber() {
       startRecognitionSafe();
     }
 
-    if (preloadedGreetingBlobUrlRef.current) {
+    if (!activeCtx.user_name && preloadedGreetingBlobUrlRef.current) {
       playSpeech(
         STAGE1_GREETING,
         () => {
@@ -1672,30 +1679,12 @@ export default function MirrorChamber() {
             className="flex-1 overflow-y-auto p-5 md:p-6 space-y-4"
           >
             {showWelcomeIntro && (
-              <div className="bg-gradient-to-br from-white/95 to-slate-50/90 border border-slate-200/90 rounded-2xl p-6 text-center space-y-3.5 shadow-sm">
-                <div className="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-tr from-cyan-400/20 via-blue-500/20 to-purple-600/20 border border-cyan-400/30 flex items-center justify-center text-cyan-600 font-outfit text-xl shadow-inner">
-                  ✦
-                </div>
-                <div>
-                  <h2 className="font-outfit text-base font-bold text-slate-800 tracking-tight">
-                    The 2027 Mirror Call
-                  </h2>
-                  <p className="text-xs text-slate-500 leading-relaxed max-w-md mx-auto mt-1">
-                    A conscious, empathetic space. Hero detects your vocal
-                    cadence, micro-hesitations, and 15-spectrum emotional shifts
-                    in real-time.
-                  </p>
-                </div>
-                <div className="pt-1">
-                  <span className="inline-flex items-center space-x-2 text-[11px] font-semibold text-cyan-700 bg-cyan-50 border border-cyan-200 px-3.5 py-1.5 rounded-full shadow-xs">
-                    <span className="w-2 h-2 rounded-full bg-cyan-500 animate-ping" />
-                    <span>
-                      Click &ldquo;Start Voice Mirror&rdquo; or the central orb
-                      to speak
-                    </span>
-                  </span>
-                </div>
-              </div>
+              <PreCallQuestionnaire
+                initialContext={context}
+                onSubmitAndStart={(submittedCtx) => {
+                  startCall(submittedCtx);
+                }}
+              />
             )}
 
             {messages.map((msg) =>

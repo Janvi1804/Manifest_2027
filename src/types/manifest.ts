@@ -30,6 +30,7 @@ export interface ManifestationBoardData {
 export interface CeremonyContext {
   user_name: string;
   preferred_language: string;
+  current_mood?: string;
   characterNameIdea: string;
   pride2026: string;
   pride2027: string;
