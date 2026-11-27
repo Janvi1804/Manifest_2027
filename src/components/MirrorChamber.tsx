@@ -1,20 +1,12 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import {
-  ManifestationModal,
-  ProfileModal,
-  TelemetryModal,
-} from "@/components/ChamberModals";
 import type {
   CeremonyContext,
   ChatMessage,
   CoreState,
   EmotionFeedback,
-  ManifestationBoardData,
-  ProsodyTelemetry,
   StatusColor,
-  TrajectoryRecord,
   TurnApiResponse,
 } from "@/types/manifest";
 
@@ -170,9 +162,6 @@ export default function MirrorChamber() {
   const [statusColor, setStatusColor] = useState<StatusColor>("cyan");
   const [ringColor, setRingColor] = useState<string>("rgba(0, 210, 255, 0.35)");
   const [wpmValue, setWpmValue] = useState<number>(135);
-  const [prosody, setProsody] = useState<ProsodyTelemetry | null>(null);
-  const [trajectory, setTrajectory] = useState<TrajectoryRecord[]>([]);
-  const [board, setBoard] = useState<ManifestationBoardData>({});
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [showWelcomeIntro, setShowWelcomeIntro] = useState(true);
   const [chatText, setChatText] = useState("");
@@ -188,11 +177,6 @@ export default function MirrorChamber() {
     pride2027: "",
     coreQualities: [],
   });
-
-  // Modals
-  const [boardOpen, setBoardOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
-  const [telemetryOpen, setTelemetryOpen] = useState(false);
 
   // Mutable Refs for async callbacks & Web Speech / Audio / VAD
   const isCallActiveRef = useRef(false);
@@ -505,15 +489,6 @@ export default function MirrorChamber() {
 
       if (data.prosody) {
         setWpmValue(data.prosody.wpm);
-        setProsody(data.prosody);
-      }
-
-      if (data.trajectory) {
-        setTrajectory(data.trajectory);
-      }
-
-      if (data.manifestation_board) {
-        setBoard(data.manifestation_board);
       }
 
       playSpeechRef.current(
@@ -1292,8 +1267,6 @@ export default function MirrorChamber() {
     isSessionPausedRef.current = false;
     setIsSessionPaused(false);
     pausedHeroAudioRef.current = null;
-    setBoard({});
-    setTrajectory([]);
 
     isCallActiveRef.current = true;
     setIsCallActive(true);
@@ -1509,36 +1482,12 @@ export default function MirrorChamber() {
           </div>
         </div>
 
-        {/* Right Controls: Quote + Modal Triggers */}
-        <div className="flex items-center space-x-2">
-          <div className="hidden xl:flex items-center space-x-2 bg-gradient-to-r from-purple-500/10 via-blue-500/10 to-cyan-500/10 border border-purple-200/70 px-4 py-1.5 rounded-full shadow-2xs">
-            <span className="text-purple-600 text-xs">✦</span>
-            <span className="text-xs font-medium italic text-slate-600 tracking-tight">
-              &ldquo;What you seek in 2027 is already alive within you.&rdquo;
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setBoardOpen(true)}
-            className="text-xs font-semibold text-slate-600 hover:text-purple-700 bg-white/90 border border-slate-200 px-3 py-1.5 rounded-xl transition cursor-pointer"
-          >
-            ✦ Board
-          </button>
-          <button
-            type="button"
-            onClick={() => setProfileOpen(true)}
-            className="text-xs font-semibold text-slate-600 hover:text-cyan-700 bg-white/90 border border-slate-200 px-3 py-1.5 rounded-xl transition cursor-pointer"
-          >
-            👤 Profile
-          </button>
-          <button
-            type="button"
-            onClick={() => setTelemetryOpen(true)}
-            className="text-xs font-semibold text-slate-600 hover:text-blue-700 bg-white/90 border border-slate-200 px-3 py-1.5 rounded-xl transition cursor-pointer"
-          >
-            📊 Arc
-          </button>
+        {/* Header Manifestation Line */}
+        <div className="hidden sm:flex items-center space-x-2 bg-gradient-to-r from-purple-500/10 via-blue-500/10 to-cyan-500/10 border border-purple-200/70 px-4 py-1.5 rounded-full shadow-2xs">
+          <span className="text-purple-600 text-xs">✦</span>
+          <span className="text-xs font-medium italic text-slate-600 tracking-tight">
+            &ldquo;What you seek in 2027 is already alive within you.&rdquo;
+          </span>
         </div>
       </header>
 
@@ -1834,26 +1783,6 @@ export default function MirrorChamber() {
           </div>
         </section>
       </main>
-
-      {/* Modals */}
-      <ManifestationModal
-        open={boardOpen}
-        onClose={() => setBoardOpen(false)}
-        board={board}
-        currentStage={currentStage}
-      />
-      <ProfileModal
-        open={profileOpen}
-        onClose={() => setProfileOpen(false)}
-        context={context}
-        onSave={(updated) => setContext((prev) => ({ ...prev, ...updated }))}
-      />
-      <TelemetryModal
-        open={telemetryOpen}
-        onClose={() => setTelemetryOpen(false)}
-        trajectory={trajectory}
-        prosody={prosody}
-      />
     </>
   );
 }
