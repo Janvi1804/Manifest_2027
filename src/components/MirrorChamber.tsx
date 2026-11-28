@@ -165,6 +165,7 @@ export default function MirrorChamber() {
   const [statusColor, setStatusColor] = useState<StatusColor>("cyan");
   const [ringColor, setRingColor] = useState<string>("rgba(0, 210, 255, 0.35)");
   const [wpmValue, setWpmValue] = useState<number>(135);
+  const [sessionId, setSessionId] = useState<string>("");
   const [boardData, setBoardData] = useState<ManifestationBoardData>({});
   const [activeTab, setActiveTab] = useState<"call" | "board">("call");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -366,7 +367,9 @@ export default function MirrorChamber() {
 
   useEffect(() => {
     if (!currentSessionIdRef.current) {
-      currentSessionIdRef.current = createSessionId();
+      const nextId = createSessionId();
+      currentSessionIdRef.current = nextId;
+      setSessionId(nextId);
     }
     preloadStage1Greeting();
     fetch("/api/stt/status")
@@ -476,6 +479,7 @@ export default function MirrorChamber() {
     (data: TurnApiResponse) => {
       if (data.session_id) {
         currentSessionIdRef.current = data.session_id;
+        setSessionId(data.session_id);
       }
       currentStageRef.current = data.current_stage;
       setCurrentStage(data.current_stage);
@@ -1272,7 +1276,9 @@ export default function MirrorChamber() {
       setContext(overrideContext);
     }
 
-    currentSessionIdRef.current = createSessionId();
+    const nextId = createSessionId();
+    currentSessionIdRef.current = nextId;
+    setSessionId(nextId);
     currentStageRef.current = 1;
     setCurrentStage(1);
     setActiveTab("call");
@@ -1444,7 +1450,9 @@ export default function MirrorChamber() {
       setIsCeremonyFinished(false);
       currentStageRef.current = 1;
       setCurrentStage(1);
-      currentSessionIdRef.current = createSessionId();
+      const nextId = createSessionId();
+    currentSessionIdRef.current = nextId;
+    setSessionId(nextId);
     }
     const wasInterrupted = isHeroSpeakingRef.current;
     if (isHeroSpeakingRef.current) triggerBargeIn();
@@ -1732,6 +1740,7 @@ export default function MirrorChamber() {
                 board={boardData}
                 userName={context.user_name}
                 currentStage={currentStage}
+                sessionId={sessionId}
                 onBackToCall={() => setActiveTab("call")}
               />
             ) : (

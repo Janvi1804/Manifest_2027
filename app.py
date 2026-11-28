@@ -27,7 +27,8 @@ import edge_tts
 import aiohttp
 
 from brain import HeroBrain
-from config import DEFAULT_VOICE, HINDI_VOICE, FEMALE_VOICE, USE_VPS_CLAUDE, GROQ_API_KEY, GROQ_WHISPER_MODEL
+from config import DEFAULT_VOICE, HINDI_VOICE, FEMALE_VOICE, USE_VPS_CLAUDE, GROQ_API_KEY, GROQ_WHISPER_MODEL, MIRO_ACCESS_TOKEN
+from miro_service import create_miro_manifestation_board
 
 app = FastAPI(title="Manifest 2027 Voice Agent")
 
@@ -78,6 +79,41 @@ class ChatRequest(BaseModel):
     context: Optional[Dict[str, Any]] = None
     audio_duration_sec: Optional[float] = 0.0
     session_id: Optional[str] = None
+
+
+class MiroCreateRequest(BaseModel):
+    session_id: Optional[str] = None
+    board_data: Optional[Dict[str, Any]] = None
+    miro_token: Optional[str] = None
+
+
+@app.get("/api/miro/status")
+async def miro_status():
+    return JSONResponse({"miro_configured": bool(MIRO_ACCESS_TOKEN)})
+
+
+@app.post("/api/miro/create")
+async def create_miro_board(req: MiroCreateRequest):
+    token = (req.miro_token or "").strip() or MIRO_ACCESS_TOKEN
+    if not token:
+        return JSONResponse(
+            {"success": False, "error": "MIRO_ACCESS_TOKEN is not configured."},
+            status_code=400,
+        )
+
+    merged_board: Dict[str, Any] = dict(req.board_data or {})
+    if req.session_id and req.session_id in SESSION_STORE:
+        session_board = SESSION_STORE[req.session_id].manifestation_data or {}
+        for k, v in session_board.items():
+            if v and not merged_board.get(k):
+                merged_board[k] = v
+
+    try:
+        result = await create_miro_manifestation_board(merged_board, token)
+        return JSONResponse({"success": True, **result})
+    except Exception as e:
+        APP_METRICS["recent_errors"].append({"type": "miro", "error": str(e)[:120], "ts": int(time.time())})
+        return JSONResponse({"success": False, "error": str(e)}, status_code=500)
 
 @app.get("/", response_class=HTMLResponse)
 async def serve_agent_ui():

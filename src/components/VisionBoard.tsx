@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
-import type { ManifestationBoardData } from "@/types/manifest";
+import React, { useEffect, useState } from "react";
+import type { ManifestationBoardData, MiroBoardResult } from "@/types/manifest";
 
 interface ThemeVisual {
   title: string;
@@ -97,6 +97,7 @@ interface VisionBoardProps {
   board: ManifestationBoardData;
   userName: string;
   currentStage: number;
+  sessionId?: string;
   onBackToCall?: () => void;
 }
 
@@ -104,8 +105,55 @@ export default function VisionBoard({
   board,
   userName,
   currentStage,
+  sessionId,
   onBackToCall,
 }: VisionBoardProps) {
+  const [miroConfigured, setMiroConfigured] = useState<boolean | null>(null);
+  const [customMiroToken, setCustomMiroToken] = useState("");
+  const [isCreatingMiro, setIsCreatingMiro] = useState(false);
+  const [miroError, setMiroError] = useState("");
+  const [miroResult, setMiroResult] = useState<MiroBoardResult | null>(null);
+
+  useEffect(() => {
+    fetch("/api/miro/status")
+      .then((r) => r.json())
+      .then((d) => setMiroConfigured(Boolean(d.miro_configured)))
+      .catch(() => setMiroConfigured(false));
+  }, []);
+
+  const handleCreateMiroBoard = async () => {
+    setIsCreatingMiro(true);
+    setMiroError("");
+    try {
+      const resp = await fetch("/api/miro/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          session_id: sessionId,
+          board_data: board,
+          miro_token: customMiroToken.trim() || undefined,
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.success) {
+        setMiroError(
+          data.error || "Could not create Miro board. Check your Miro token."
+        );
+      } else {
+        setMiroResult({
+          board_id: data.board_id,
+          view_link: data.view_link,
+          embed_url: data.embed_url,
+          items_created: data.items_created,
+        });
+      }
+    } catch {
+      setMiroError("Network error while connecting to Miro API.");
+    } finally {
+      setIsCreatingMiro(false);
+    }
+  };
+
   const displayName = board.user_name || userName || "Your";
   const themes =
     board.vision_themes && board.vision_themes.length > 0
@@ -133,7 +181,9 @@ export default function VisionBoard({
       <div className="bg-gradient-to-br from-purple-600/10 via-blue-500/10 to-cyan-500/10 border border-purple-200/80 rounded-2xl p-4 flex items-center justify-between">
         <div>
           <span className="text-[10px] font-bold uppercase tracking-wider text-purple-700 bg-white/90 px-2.5 py-0.5 rounded-full border border-purple-200/80">
-            {currentStage >= 6 ? "✦ Manifestation Ready" : `Stage ${currentStage} / 7`}
+            {currentStage >= 6
+              ? "✦ Manifestation Ready"
+              : `Stage ${currentStage} / 7`}
           </span>
           <h3 className="font-outfit text-base font-extrabold text-slate-800 mt-1.5">
             {displayName === "Your"
@@ -153,6 +203,69 @@ export default function VisionBoard({
           >
             ← Back to Call
           </button>
+        )}
+      </div>
+
+      {/* Miro Board Export & Live Embed */}
+      <div className="bg-amber-50/70 border border-amber-200/90 rounded-2xl p-4 space-y-3 shadow-xs">
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 block">
+              Miro Board Integration
+            </span>
+            <p className="text-[11px] text-slate-600 font-medium">
+              {miroResult
+                ? `Live Miro board created (${miroResult.items_created} items added).`
+                : "Generate this Vision Board directly on Miro with images, sticky-note affirmations & quote."}
+            </p>
+          </div>
+
+          {miroResult ? (
+            <a
+              href={miroResult.view_link}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-3.5 py-2 rounded-xl text-xs transition shrink-0"
+            >
+              Open in Miro ↗
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={handleCreateMiroBoard}
+              disabled={isCreatingMiro}
+              className="bg-gradient-to-r from-amber-500 to-orange-500 hover:opacity-95 disabled:opacity-60 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-sm transition cursor-pointer shrink-0"
+            >
+              {isCreatingMiro ? "Creating Miro Board..." : "Create on Miro ✦"}
+            </button>
+          )}
+        </div>
+
+        {!miroResult && miroConfigured === false && (
+          <div className="space-y-1.5">
+            <input
+              type="password"
+              value={customMiroToken}
+              onChange={(e) => setCustomMiroToken(e.target.value)}
+              placeholder="Paste Miro OAuth Access Token (or set MIRO_ACCESS_TOKEN in Vercel)"
+              className="w-full bg-white border border-amber-200 rounded-xl px-3 py-2 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-amber-500"
+            />
+          </div>
+        )}
+
+        {miroError && (
+          <p className="text-[11px] text-rose-600 font-semibold">{miroError}</p>
+        )}
+
+        {miroResult && (
+          <div className="rounded-xl overflow-hidden border border-amber-200 bg-white">
+            <iframe
+              src={miroResult.embed_url}
+              className="w-full h-72 border-0"
+              allow="fullscreen; clipboard-read; clipboard-write"
+              title="Miro 2027 Manifestation Board"
+            />
+          </div>
         )}
       </div>
 

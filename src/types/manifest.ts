@@ -66,5 +66,12 @@ export interface TurnApiResponse {
   is_finished?: boolean;
 }
 
+export interface MiroBoardResult {
+  board_id: string;
+  view_link: string;
+  embed_url: string;
+  items_created: number;
+}
+
 export type StatusColor = "cyan" | "emerald" | "purple" | "amber" | "rose" | "slate";
 export type CoreState = "core-idle" | "core-listening" | "core-speaking" | "core-interrupted";
