@@ -331,10 +331,12 @@ async def transcribe_whisper(request: Request):
         return JSONResponse({"success": False, "error": str(e)}, status_code=500)
 
 def _naturalize_prosody(rate_val: str, pitch_val: str) -> tuple[str, str]:
-    """Keep Edge-TTS rate & pitch expressive yet natural so Hero sounds like a warm friend."""
+    """Keep Edge-TTS rate & pitch expressive so Hero's voice actually reflects the detected emotion.
+    Bounds match the full range designed in emotion_engine.py's PROFILES (e.g. grief = -12%), since
+    clamping tighter than that was silently flattening the emotional voice modulation to near-zero."""
     try:
         r = int(round(float(str(rate_val).replace("%", "").replace("+", "").strip())))
-        r = max(-6, min(6, r))
+        r = max(-12, min(6, r))
         rate_clean = f"{r:+d}%"
     except Exception:
         rate_clean = "+0%"
