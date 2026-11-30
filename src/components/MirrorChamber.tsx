@@ -174,6 +174,7 @@ export default function MirrorChamber() {
   const [coreState, setCoreState] = useState<CoreState>("core-idle");
   const [statusLabel, setStatusLabel] = useState("Ready to Begin Ceremony");
   const [statusColor, setStatusColor] = useState<StatusColor>("cyan");
+  const [turnError, setTurnError] = useState<string | null>(null);
   const [ringColor, setRingColor] = useState<string>("rgba(0, 210, 255, 0.35)");
   const [sessionId, setSessionId] = useState<string>("");
   const [boardData, setBoardData] = useState<ManifestationBoardData>({});
@@ -202,6 +203,12 @@ export default function MirrorChamber() {
   const isHeroSpeakingRef = useRef(false);
   const isCeremonyFinishedRef = useRef(false);
   const isTurnInFlightRef = useRef(false);
+  const lastFailedTurnRef = useRef<{
+    userMessage: string;
+    wasInterrupted: boolean;
+    durationSec: number;
+    isManualText: boolean;
+  } | null>(null);
   const currentStageRef = useRef(1);
   const selectedVoiceRef = useRef("en-US-AndrewNeural");
   const currentVoiceRateRef = useRef("+0%");
@@ -545,6 +552,96 @@ export default function MirrorChamber() {
     [appendMessage, stopRecognitionSafe]
   );
 
+  // Sends the /api/chat request for a turn that has already been appended to the
+  // transcript. Retries transient network failures internally (without re-appending
+  // the user's message) and, if every attempt fails, leaves enough state behind for
+  // retryLastTurn() to resume cleanly instead of freezing the UI.
+  const performTurnRequest = useCallback(
+    async (
+      userMessage: string,
+      wasInterrupted: boolean,
+      durationSec: number,
+      isManualText: boolean
+    ) => {
+      if (currentTurnAbortControllerRef.current) {
+        try {
+          currentTurnAbortControllerRef.current.abort();
+        } catch {}
+      }
+      const controller = new AbortController();
+      currentTurnAbortControllerRef.current = controller;
+
+      const MAX_ATTEMPTS = 3;
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        try {
+          const resp = await fetch("/api/chat", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              session_id: currentSessionIdRef.current,
+              user_message: userMessage,
+              was_interrupted: wasInterrupted,
+              current_stage: currentStageRef.current,
+              voice: selectedVoiceRef.current,
+              context: {
+                ...contextRef.current,
+                manifestation_board: boardDataRef.current,
+                recent_history: messagesRef.current.slice(-8).map((m) => ({
+                  speaker: m.speaker,
+                  text: m.text,
+                })),
+              },
+              audio_duration_sec: durationSec,
+            }),
+          });
+
+          if (!isCallActiveRef.current && !isManualText) {
+            isTurnInFlightRef.current = false;
+            return;
+          }
+
+          if (!resp.ok) {
+            throw new Error(`HTTP ${resp.status}`);
+          }
+          const data: TurnApiResponse = await resp.json();
+          lastFailedTurnRef.current = null;
+          setTurnError(null);
+          applyTurnResponse(data);
+          return;
+        } catch (err: unknown) {
+          if (err instanceof Error && err.name === "AbortError") {
+            if (currentTurnAbortControllerRef.current === controller) {
+              isTurnInFlightRef.current = false;
+            }
+            return;
+          }
+          if (attempt < MAX_ATTEMPTS) {
+            updateStatus(
+              `Connection hiccup — retrying (${attempt}/${MAX_ATTEMPTS - 1})...`,
+              "amber"
+            );
+            await new Promise((r) => setTimeout(r, attempt * 800));
+            continue;
+          }
+          console.error("Chat turn failed after retries:", err);
+          lastFailedTurnRef.current = {
+            userMessage,
+            wasInterrupted,
+            durationSec,
+            isManualText,
+          };
+          setTurnError("Connection lost. Tap retry to continue.");
+          updateStatus("Connection lost — tap retry", "rose");
+          if (currentTurnAbortControllerRef.current === controller) {
+            isTurnInFlightRef.current = false;
+          }
+        }
+      }
+    },
+    [applyTurnResponse, updateStatus]
+  );
+
   const sendTurn = useCallback(
     async (
       userMessage: string,
@@ -572,62 +669,30 @@ export default function MirrorChamber() {
 
       setCoreState("core-idle");
       updateStatus("Hero is thinking...", "purple");
+      setTurnError(null);
 
-      if (currentTurnAbortControllerRef.current) {
-        try {
-          currentTurnAbortControllerRef.current.abort();
-        } catch {}
-      }
-      const controller = new AbortController();
-      currentTurnAbortControllerRef.current = controller;
-
-      try {
-        const resp = await fetch("/api/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            session_id: currentSessionIdRef.current,
-            user_message: userMessage,
-            was_interrupted: wasInterrupted,
-            current_stage: currentStageRef.current,
-            voice: selectedVoiceRef.current,
-            context: {
-              ...contextRef.current,
-              manifestation_board: boardDataRef.current,
-              recent_history: messagesRef.current.slice(-8).map((m) => ({
-                speaker: m.speaker,
-                text: m.text,
-              })),
-            },
-            audio_duration_sec: durationSec,
-          }),
-        });
-
-        if (!isCallActiveRef.current && !isManualText) {
-          isTurnInFlightRef.current = false;
-          return;
-        }
-
-        if (!resp.ok) {
-          throw new Error(`HTTP ${resp.status}`);
-        }
-        const data: TurnApiResponse = await resp.json();
-        applyTurnResponse(data);
-      } catch (err: unknown) {
-        if (err instanceof Error && err.name === "AbortError") {
-          return;
-        }
-        console.error("Chat turn error:", err);
-        updateStatus("Connection reconnecting...", "cyan");
-      } finally {
-        if (currentTurnAbortControllerRef.current === controller) {
-          isTurnInFlightRef.current = false;
-        }
-      }
+      await performTurnRequest(userMessage, wasInterrupted, durationSec, isManualText);
     },
-    [appendMessage, applyTurnResponse, stopRecognitionSafe, updateStatus]
+    [appendMessage, performTurnRequest, stopRecognitionSafe, updateStatus]
   );
+
+  // Manual recovery path for when performTurnRequest exhausts its automatic retries.
+  // Re-sends the exact same turn without calling appendMessage again, so the user's
+  // message never gets duplicated in the transcript/history sent to the backend.
+  const retryLastTurn = useCallback(() => {
+    const pending = lastFailedTurnRef.current;
+    if (!pending) return;
+    lastFailedTurnRef.current = null;
+    setTurnError(null);
+    isTurnInFlightRef.current = true;
+    updateStatus("Retrying...", "purple");
+    performTurnRequest(
+      pending.userMessage,
+      pending.wasInterrupted,
+      pending.durationSec,
+      pending.isManualText
+    );
+  }, [performTurnRequest, updateStatus]);
 
   const sendVoiceTurn = useCallback(
     async (audioBlob: Blob, mimeType: string, durationSec = 0.0) => {
@@ -1662,6 +1727,15 @@ export default function MirrorChamber() {
             <span className="text-slate-700 tracking-tight font-semibold">
               {statusLabel}
             </span>
+            {turnError && (
+              <button
+                type="button"
+                onClick={retryLastTurn}
+                className="ml-1 text-rose-600 font-bold underline hover:text-rose-700"
+              >
+                Retry
+              </button>
+            )}
           </div>
 
           {/* Living Holographic Core Centerpiece */}
