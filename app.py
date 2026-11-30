@@ -70,12 +70,27 @@ def _report_error(error_type: str, exc: Exception, extra: Optional[Dict[str, Any
 _HTTP_SESSION: Optional[aiohttp.ClientSession] = None
 _HTTP_SESSION_LOOP: Optional[asyncio.AbstractEventLoop] = None
 _LIFESPAN_ACTIVE = False
-_KOKORO_INSTANCE = None
-_KOKORO_LOCK: Optional[asyncio.Lock] = None
-_KOKORO_DISABLED = False
+_PIPER_VOICES: Dict[str, Any] = {}
+_PIPER_LOCK: Optional[asyncio.Lock] = None
+_PIPER_DISABLED = False
 
-_KOKORO_MODEL_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx"
-_KOKORO_VOICES_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin"
+_PIPER_VOICE_URLS = {
+    "ryan": (
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx",
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx.json",
+    ),
+    "amy": (
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx",
+        "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx.json",
+    ),
+}
+
+
+def _map_to_piper_voice_key(voice_name: str) -> str:
+    v = (voice_name or "").lower()
+    if any(k in v for k in ("ava", "neerja", "aria", "jenny", "female", "amy", "af_", "bf_")):
+        return "amy"
+    return "ryan"
 
 
 async def _download_file(url: str, dest_path: str) -> None:
@@ -103,58 +118,63 @@ async def _download_file(url: str, dest_path: str) -> None:
             await session.close()
 
 
-async def _get_kokoro_instance():
-    """Lazy-load kokoro-onnx INT8 model in /tmp (no PyTorch, fits Vercel) with safe fallback."""
-    global _KOKORO_INSTANCE, _KOKORO_LOCK, _KOKORO_DISABLED
-    if _KOKORO_INSTANCE is not None:
-        return _KOKORO_INSTANCE
-    if _KOKORO_DISABLED:
+async def _get_piper_voice(voice_key: str = "ryan"):
+    """Lazy-load Piper TTS ONNX voice in /tmp/piper (fast CPU synthesis, 0 rate limits)."""
+    global _PIPER_LOCK, _PIPER_DISABLED
+    if voice_key in _PIPER_VOICES:
+        return _PIPER_VOICES[voice_key]
+    if _PIPER_DISABLED:
         return None
-    if _KOKORO_LOCK is None:
-        _KOKORO_LOCK = asyncio.Lock()
-    async with _KOKORO_LOCK:
-        if _KOKORO_INSTANCE is not None:
-            return _KOKORO_INSTANCE
-        if _KOKORO_DISABLED:
+    if _PIPER_LOCK is None:
+        _PIPER_LOCK = asyncio.Lock()
+    async with _PIPER_LOCK:
+        if voice_key in _PIPER_VOICES:
+            return _PIPER_VOICES[voice_key]
+        if _PIPER_DISABLED:
             return None
         try:
-            from kokoro_onnx import Kokoro
-            cache_dir = os.path.join(tempfile.gettempdir(), "kokoro_onnx")
+            from piper import PiperVoice
+            onnx_url, json_url = _PIPER_VOICE_URLS.get(voice_key, _PIPER_VOICE_URLS["ryan"])
+            cache_dir = os.path.join(tempfile.gettempdir(), "piper_voices")
             os.makedirs(cache_dir, exist_ok=True)
-            model_path = os.path.join(cache_dir, "kokoro-v1.0.int8.onnx")
-            voices_path = os.path.join(cache_dir, "voices-v1.0.bin")
-            if not os.path.exists(model_path):
-                await _download_file(_KOKORO_MODEL_URL, model_path)
-            if not os.path.exists(voices_path):
-                await _download_file(_KOKORO_VOICES_URL, voices_path)
-            _KOKORO_INSTANCE = await asyncio.to_thread(Kokoro, model_path, voices_path)
-            return _KOKORO_INSTANCE
+            onnx_path = os.path.join(cache_dir, f"{voice_key}.onnx")
+            json_path = os.path.join(cache_dir, f"{voice_key}.onnx.json")
+            if not os.path.exists(onnx_path):
+                await _download_file(onnx_url, onnx_path)
+            if not os.path.exists(json_path):
+                await _download_file(json_url, json_path)
+            voice_obj = await asyncio.to_thread(PiperVoice.load, onnx_path)
+            _PIPER_VOICES[voice_key] = voice_obj
+            return voice_obj
         except Exception as e:
-            print(f"[Kokoro-ONNX Init Fallback] {e}")
-            _KOKORO_DISABLED = True
+            print(f"[Piper TTS Init Fallback] {e}")
+            _PIPER_DISABLED = True
             return None
 
 
-async def _synthesize_kokoro_onnx_wav(text: str, voice_name: str, rate_val: str) -> Optional[bytes]:
-    """Generate WAV bytes via local kokoro-onnx in a worker thread."""
-    kokoro = await _get_kokoro_instance()
-    if kokoro is None:
+async def _synthesize_piper_wav(text: str, voice_name: str) -> Optional[bytes]:
+    """Synthesize WAV bytes via Piper TTS in a worker thread."""
+    import wave
+    key = _map_to_piper_voice_key(voice_name)
+    voice_obj = await _get_piper_voice(key)
+    if voice_obj is None:
         return None
-    import soundfile as sf
-    k_voice = _map_to_kokoro_voice(voice_name)
-    k_speed = _rate_to_kokoro_speed(rate_val)
 
     def _run():
-        samples, sample_rate = kokoro.create(text.strip(), voice=k_voice, speed=k_speed, lang="en-us")
         buf = io.BytesIO()
-        sf.write(buf, samples, sample_rate, format="WAV")
+        with wave.open(buf, "wb") as wf:
+            voice_obj.synthesize(text.strip(), wf)
         return buf.getvalue()
 
     return await asyncio.to_thread(_run)
 
 
 async def _prewarm_tts_cache():
-    """Pre-warm common Stage 1 & Stage 7 TTS phrases in background without blocking startup."""
+    """Pre-warm Piper default voice & common phrases in background without blocking startup."""
+    try:
+        await _get_piper_voice("ryan")
+    except Exception:
+        pass
     phrases = [
         (
             "Hey, welcome! Let's take a few easy minutes to dream a little about your 2027 — no pressure at all. Before we start, what name should I call you?",
@@ -393,7 +413,7 @@ async def health_check():
         "checks": {
             "vps_claude_enabled": USE_VPS_CLAUDE,
             "groq_configured": bool(GROQ_API_KEY),
-            "tts_provider": "kokoro" if KOKORO_API_URL else ("groq-orpheus" if GROQ_API_KEY else "edge-tts"),
+            "tts_provider": "piper",
             "kokoro_configured": bool(KOKORO_API_URL),
             "active_sessions": len(SESSION_STORE),
             "tts_cache_size": len(TTS_CACHE),
@@ -825,7 +845,7 @@ async def generate_tts(
     voice_name = voice or DEFAULT_VOICE
     rate_val = rate or "+0%"
     pitch_val = pitch or "+0Hz"
-    provider_tag = "kokoro" if KOKORO_API_URL else ("groq-orpheus" if GROQ_API_KEY else "edge")
+    provider_tag = "piper"
     
     cache_key = f"{provider_tag}_{voice_name}_{rate_val}_{pitch_val}_{text.strip()}"
     if cache_key in TTS_CACHE:
@@ -842,6 +862,26 @@ async def generate_tts(
                 "X-TTS-Provider": provider_tag,
             }
         )
+
+    if not _PIPER_DISABLED:
+        try:
+            piper_wav = await asyncio.wait_for(_synthesize_piper_wav(text, voice_name), timeout=8.0)
+            if piper_wav and len(piper_wav) > 200:
+                if len(TTS_CACHE) < 200:
+                    TTS_CACHE[cache_key] = piper_wav
+                return Response(
+                    content=piper_wav,
+                    media_type="audio/wav",
+                    headers={
+                        "Content-Length": str(len(piper_wav)),
+                        "Accept-Ranges": "bytes",
+                        "Cache-Control": "no-cache",
+                        "X-TTS-Cache": "MISS",
+                        "X-TTS-Provider": "piper",
+                    },
+                )
+        except Exception as pe:
+            print(f"[Piper TTS Fallback] {pe}")
 
     if not KOKORO_API_URL and GROQ_API_KEY:
         wav_bytes = await _synthesize_groq_orpheus_wav(text, voice_name)
