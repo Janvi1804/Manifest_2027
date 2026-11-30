@@ -273,6 +273,17 @@ export default function MirrorChamber() {
     }
   }, [messages]);
 
+  // dialogueContainerRef is reused for both the chat transcript and the Manifestation
+  // Board (swapped by activeTab). Its scrollTop carries over from whichever was viewed
+  // last -- without this, opening the Board right after a long chat (which the effect
+  // above keeps scrolled to the bottom) lands already scrolled down, hiding the title
+  // and Export button at the top.
+  useEffect(() => {
+    if (dialogueContainerRef.current) {
+      dialogueContainerRef.current.scrollTop = 0;
+    }
+  }, [activeTab]);
+
   const updateStatus = useCallback((text: string, color: StatusColor) => {
     setStatusLabel(text);
     setStatusColor(color);
@@ -1731,9 +1742,9 @@ export default function MirrorChamber() {
       </header>
 
       {/* MAIN BESPOKE WORKSPACE */}
-      <main className="flex-1 flex flex-col md:flex-row overflow-hidden relative p-4 md:p-6 gap-6">
+      <main className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden relative p-4 md:p-6 gap-6">
         {/* LEFT: ETHEREAL HOLO CORE CHAMBER */}
-        <section className="w-full md:w-[48%] lg:w-[45%] flex flex-col items-center justify-between glass-card rounded-3xl p-6 md:p-8 relative overflow-hidden shadow-xl">
+        <section className="w-full md:w-[48%] lg:w-[45%] min-h-0 flex flex-col items-center justify-between glass-card rounded-3xl p-6 md:p-8 relative overflow-hidden shadow-xl">
           {/* Chamber Top Header Pill */}
           <div className="flex items-center space-x-2.5 bg-white/90 border border-slate-200 px-4 py-1.5 rounded-full text-xs shadow-xs">
             <span
@@ -1789,7 +1800,7 @@ export default function MirrorChamber() {
           </div>
 
           {/* Integrated Tactile Controls Pill */}
-          <div className="w-full max-w-sm flex items-center justify-between bg-white/95 border border-slate-200/90 px-4 py-3 rounded-2xl shadow-md">
+          <div className="w-full max-w-sm shrink-0 flex items-center justify-between bg-white/95 border border-slate-200/90 px-4 py-3 rounded-2xl shadow-md">
             <button
               type="button"
               onClick={toggleMute}
@@ -1911,7 +1922,7 @@ export default function MirrorChamber() {
           </div>
 
           {/* Voice Selector Dropdown */}
-          <div className="w-full max-w-sm flex items-center justify-between bg-white/85 border border-slate-200/80 px-3.5 py-2 rounded-xl mt-2.5 shadow-xs text-xs">
+          <div className="w-full max-w-sm shrink-0 flex items-center justify-between bg-white/85 border border-slate-200/80 px-3.5 py-2 rounded-xl mt-2.5 shadow-xs text-xs">
             <span className="text-slate-500 font-semibold flex items-center space-x-1.5">
               <span>🎙️</span>
               <span>Hero Voice:</span>
@@ -1931,9 +1942,9 @@ export default function MirrorChamber() {
         </section>
 
         {/* RIGHT: THE LIVING REFLECTION STREAM & MANIFESTATION BOARD */}
-        <section className="w-full md:w-[52%] lg:w-[55%] flex flex-col justify-between glass-card rounded-3xl overflow-hidden shadow-xl border border-white/80">
+        <section className="w-full md:w-[52%] lg:w-[55%] min-h-0 flex flex-col justify-between glass-card rounded-3xl overflow-hidden shadow-xl border border-white/80">
           {(isCallActive || isSessionPaused || messages.length > 0 || isCeremonyFinished) && (
-            <div className="px-5 pt-3.5 pb-2 border-b border-slate-200/60 bg-white/60 flex items-center justify-between">
+            <div className="px-5 pt-3.5 pb-2 border-b border-slate-200/60 bg-white/60 flex items-center justify-between shrink-0">
               <div className="inline-flex bg-slate-100/90 p-1 rounded-xl border border-slate-200/70">
                 <button
                   type="button"
@@ -1968,7 +1979,7 @@ export default function MirrorChamber() {
 
           <div
             ref={dialogueContainerRef}
-            className="flex-1 overflow-y-auto p-5 md:p-6 space-y-4"
+            className="flex-1 min-h-0 overflow-y-auto p-5 md:p-6 space-y-4"
           >
             {activeTab === "board" ? (
               <VisionBoard

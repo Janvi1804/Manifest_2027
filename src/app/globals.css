@@ -47,11 +47,16 @@ body {
 /* Living Holographic Core */
 .mirror-core-container {
   position: relative;
-  width: 320px;
-  height: 320px;
+  /* Was a fixed 320px square. On short viewports (small laptops, landscape mobile)
+     that left no room for the controls pill below once the flex column ran out of
+     height, and the core-speaking scale-up (see orbSpeakingSwirl) could visually
+     bleed into it. Scaling with viewport height lets the whole orb shrink instead. */
+  width: clamp(200px, 34vh, 320px);
+  height: clamp(200px, 34vh, 320px);
   display: flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
 }
 
 /* Ethereal Outer Aurora Halo */
@@ -88,14 +93,16 @@ body {
 }
 
 .orbital-ring-1 {
-  width: 280px;
-  height: 280px;
+  /* Percentage of .mirror-core-container so the ring shrinks along with it instead of
+     staying a fixed 280px and overflowing a now-smaller container. */
+  width: 87.5%;
+  height: 87.5%;
   border-color: rgba(0, 210, 255, 0.35);
 }
 
 .orbital-ring-2 {
-  width: 330px;
-  height: 330px;
+  width: 103%;
+  height: 103%;
   border-color: rgba(157, 78, 221, 0.22);
   animation-direction: reverse;
   animation-duration: 38s;
@@ -113,8 +120,11 @@ body {
 
 /* The Swirling Holographic Liquid Orb */
 .celestial-core {
-  width: 210px;
-  height: 210px;
+  /* Percentage of .mirror-core-container (was a fixed 210px) so the orb scales down
+     with its container on short viewports instead of staying full-size and pushing
+     into the controls pill below it. */
+  width: 66%;
+  height: 66%;
   border-radius: 50%;
   position: relative;
   cursor: pointer;
