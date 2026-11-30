@@ -1451,7 +1451,10 @@ export default function MirrorChamber() {
     }
   };
 
-  const startCall = async (overrideContext?: CeremonyContext) => {
+  const startCall = async (
+    overrideContext?: CeremonyContext,
+    initialMessage?: string
+  ) => {
     const activeCtx = overrideContext || contextRef.current;
     if (overrideContext) {
       contextRef.current = overrideContext;
@@ -1491,7 +1494,7 @@ export default function MirrorChamber() {
       startRecognitionSafe();
     }
 
-    if (!activeCtx.user_name && preloadedGreetingBlobUrlRef.current) {
+    if (!initialMessage && !activeCtx.user_name && preloadedGreetingBlobUrlRef.current) {
       playSpeech(
         STAGE1_GREETING,
         () => {
@@ -1501,7 +1504,7 @@ export default function MirrorChamber() {
         preloadedGreetingBlobUrlRef.current
       );
     } else {
-      await sendTurn("", false, 0.0);
+      await sendTurn(initialMessage || "", false, 0.0, Boolean(initialMessage));
     }
   };
 
@@ -1650,6 +1653,18 @@ export default function MirrorChamber() {
     if (isHeroSpeakingRef.current) {
       stopAudio();
     }
+
+    if (!isCallActiveRef.current && !isSessionPausedRef.current) {
+      // Typing directly into the box before "Start Call"/"Skip" used to send a turn
+      // into a half-started session: isCallActive stayed false, so unlockSharedAudio()
+      // and the mic/listening setup in startCall() never ran, and the turn could get
+      // stuck on "Hero is thinking..." with nothing able to move it forward. Route this
+      // through startCall() instead so the ceremony actually initializes, carrying the
+      // typed text in as the real first turn instead of dropping it.
+      startCall(undefined, val);
+      return;
+    }
+
     sendTurn(val, false, 0.0, true);
   };
 
