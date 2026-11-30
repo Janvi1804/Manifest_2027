@@ -27,7 +27,11 @@ import edge_tts
 import aiohttp
 
 from brain import HeroBrain
-from config import DEFAULT_VOICE, HINDI_VOICE, FEMALE_VOICE, CEREMONIAL_CLOSE_STATEMENT, USE_VPS_CLAUDE, GROQ_API_KEY, GROQ_WHISPER_MODEL, MIRO_ACCESS_TOKEN
+from config import (
+    DEFAULT_VOICE, HINDI_VOICE, FEMALE_VOICE, CEREMONIAL_CLOSE_STATEMENT,
+    USE_VPS_CLAUDE, GROQ_API_KEY, GROQ_WHISPER_MODEL, MIRO_ACCESS_TOKEN,
+    KOKORO_API_URL, KOKORO_API_KEY, KOKORO_DEFAULT_VOICE,
+)
 from miro_service import create_miro_manifestation_board
 
 # Error tracking: fully opt-in via SENTRY_DSN. Without it this is a no-op, so an app with no
@@ -307,6 +311,8 @@ async def health_check():
         "checks": {
             "vps_claude_enabled": USE_VPS_CLAUDE,
             "groq_configured": bool(GROQ_API_KEY),
+            "tts_provider": "kokoro" if KOKORO_API_URL else "edge-tts",
+            "kokoro_configured": bool(KOKORO_API_URL),
             "active_sessions": len(SESSION_STORE),
             "tts_cache_size": len(TTS_CACHE),
         },
@@ -656,6 +662,27 @@ async def process_voice_turn(
         extra_fields={"empty_speech": False, "user_transcript": cleaned_transcript, "stt_ms": stt_ms},
     )
 
+def _map_to_kokoro_voice(voice_name: str) -> str:
+    """Map UI/Edge-TTS voice identifiers to Kokoro-82M voice IDs."""
+    v = (voice_name or "").lower()
+    if any(k in v for k in ("ava", "neerja", "aria", "jenny", "female", "af_", "bf_")):
+        return "af_heart"
+    if "prabhat" in v or "andrew" in v or "brian" in v or "male" in v:
+        return "am_michael"
+    if any(v.startswith(p) for p in ("af_", "am_", "bf_", "bm_")):
+        return voice_name
+    return KOKORO_DEFAULT_VOICE
+
+
+def _rate_to_kokoro_speed(rate_val: str) -> float:
+    """Convert Edge-TTS percentage rate (e.g. '-6%', '+4%') into Kokoro playback speed."""
+    try:
+        pct = float(str(rate_val).replace("%", "").replace("+", "").strip())
+        return max(0.85, min(1.15, round(1.0 + pct / 100.0, 2)))
+    except Exception:
+        return 1.0
+
+
 @app.get("/api/tts")
 async def generate_tts(
     text: str, 
@@ -663,15 +690,16 @@ async def generate_tts(
     rate: Optional[str] = "+0%",
     pitch: Optional[str] = "+0Hz"
 ):
-    """Synthesize text into complete in-memory MP3 bytes with Content-Length to prevent browser cutoff."""
+    """Synthesize speech via Kokoro TTS (when KOKORO_API_URL is set) with Edge-TTS fallback, streaming MP3 chunks."""
     if not text or not text.strip():
         return JSONResponse({"error": "Empty text"}, status_code=400)
     
     voice_name = voice or DEFAULT_VOICE
     rate_val = rate or "+0%"
     pitch_val = pitch or "+0Hz"
+    provider_tag = "kokoro" if KOKORO_API_URL else "edge"
     
-    cache_key = f"{voice_name}_{rate_val}_{pitch_val}_{text.strip()}"
+    cache_key = f"{provider_tag}_{voice_name}_{rate_val}_{pitch_val}_{text.strip()}"
     if cache_key in TTS_CACHE:
         cached_bytes = TTS_CACHE[cache_key]
         return Response(
@@ -681,36 +709,94 @@ async def generate_tts(
                 "Content-Length": str(len(cached_bytes)),
                 "Accept-Ranges": "bytes",
                 "Cache-Control": "public, max-age=86400",
-                "X-TTS-Cache": "HIT"
+                "X-TTS-Cache": "HIT",
+                "X-TTS-Provider": provider_tag,
             }
         )
     
     async def _stream_and_cache():
-        """Yield MP3 bytes as Edge-TTS produces them, then cache the full
-        clip once the stream finishes so the next request is a cache hit."""
+        """Try Kokoro TTS HTTP stream first when configured, falling back to Edge-TTS."""
         chunks = []
-        try:
-            is_multilingual = "Multilingual" in (voice_name or "")
-            communicate = (
-                edge_tts.Communicate(text, voice_name)
-                if is_multilingual
-                else edge_tts.Communicate(text, voice_name, rate=rate_val, pitch=pitch_val)
+
+        if KOKORO_API_URL:
+            kokoro_voice = _map_to_kokoro_voice(voice_name)
+            kokoro_speed = _rate_to_kokoro_speed(rate_val)
+            req_headers = {"Content-Type": "application/json"}
+            if KOKORO_API_KEY:
+                req_headers["Authorization"] = f"Bearer {KOKORO_API_KEY}"
+            session = await _get_http_session()
+            owns_session = session is None
+            if owns_session:
+                session = aiohttp.ClientSession()
+            kokoro_endpoint = (
+                KOKORO_API_URL
+                if KOKORO_API_URL.endswith("/audio/speech")
+                else (
+                    f"{KOKORO_API_URL}/audio/speech"
+                    if KOKORO_API_URL.endswith("/v1/openai") or KOKORO_API_URL.endswith("/v1")
+                    else f"{KOKORO_API_URL}/v1/audio/speech"
+                )
             )
-            async for chunk in communicate.stream():
-                if chunk["type"] == "audio":
-                    chunks.append(chunk["data"])
-                    yield chunk["data"]
-        except Exception as e:
-            print(f"[TTS Stream Error] {e}")
-            if not chunks:
-                try:
-                    fallback = edge_tts.Communicate(text, voice_name)
-                    async for chunk in fallback.stream():
-                        if chunk["type"] == "audio":
-                            chunks.append(chunk["data"])
-                            yield chunk["data"]
-                except Exception as e2:
-                    print(f"[TTS Fallback Error] {e2}")
+            kokoro_model = "hexgrad/Kokoro-82M" if "deepinfra.com" in KOKORO_API_URL.lower() else "kokoro"
+            try:
+                async with session.post(
+                    kokoro_endpoint,
+                    headers=req_headers,
+                    json={
+                        "model": kokoro_model,
+                        "input": text.strip(),
+                        "voice": kokoro_voice,
+                        "response_format": "mp3",
+                        "speed": kokoro_speed,
+                    },
+                    timeout=aiohttp.ClientTimeout(total=8.0, connect=3.0),
+                ) as resp:
+                    if resp.status == 200:
+                        async for data in resp.content.iter_chunked(4096):
+                            if data:
+                                chunks.append(data)
+                                yield data
+                    else:
+                        print(f"[Kokoro TTS HTTP {resp.status}] falling back to Edge-TTS")
+            except Exception as ke:
+                print(f"[Kokoro TTS Error] {ke} — falling back to Edge-TTS")
+            finally:
+                if owns_session:
+                    await session.close()
+
+        if not chunks:
+            try:
+                is_multilingual = "Multilingual" in (voice_name or "")
+                communicate = (
+                    edge_tts.Communicate(text, voice_name)
+                    if is_multilingual
+                    else edge_tts.Communicate(text, voice_name, rate=rate_val, pitch=pitch_val)
+                )
+                stream_iter = communicate.stream().__aiter__()
+                while True:
+                    try:
+                        chunk = await asyncio.wait_for(stream_iter.__anext__(), timeout=5.0)
+                    except StopAsyncIteration:
+                        break
+                    if chunk["type"] == "audio":
+                        chunks.append(chunk["data"])
+                        yield chunk["data"]
+            except Exception as e:
+                print(f"[TTS Stream Error] {e}")
+                if not chunks:
+                    try:
+                        fallback = edge_tts.Communicate(text, voice_name)
+                        fb_iter = fallback.stream().__aiter__()
+                        while True:
+                            try:
+                                chunk = await asyncio.wait_for(fb_iter.__anext__(), timeout=4.0)
+                            except StopAsyncIteration:
+                                break
+                            if chunk["type"] == "audio":
+                                chunks.append(chunk["data"])
+                                yield chunk["data"]
+                    except Exception as e2:
+                        print(f"[TTS Fallback Error] {e2}")
 
         audio_bytes = b"".join(chunks)
         if audio_bytes and len(TTS_CACHE) < 200:
@@ -723,6 +809,7 @@ async def generate_tts(
             "Cache-Control": "no-cache",
             "Content-Disposition": "inline; filename=speech.mp3",
             "X-TTS-Cache": "MISS",
+            "X-TTS-Provider": provider_tag,
         }
     )
 

@@ -53,3 +53,8 @@ GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 # Miro REST API v2 Configuration (Set MIRO_ACCESS_TOKEN in .env or Vercel env vars)
 MIRO_ACCESS_TOKEN = os.getenv("MIRO_ACCESS_TOKEN", "").strip()
 
+# Kokoro TTS Configuration (OpenAI-compatible /v1/audio/speech endpoint: Kokoro-FastAPI on HF Space / Modal / VPS)
+KOKORO_API_URL = os.getenv("KOKORO_API_URL", "").strip().rstrip("/")
+KOKORO_API_KEY = os.getenv("KOKORO_API_KEY", "").strip()
+KOKORO_DEFAULT_VOICE = os.getenv("KOKORO_DEFAULT_VOICE", "am_michael").strip() or "am_michael"
+
