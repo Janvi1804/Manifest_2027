@@ -235,6 +235,7 @@ export default function MirrorChamber() {
     null
   );
   const vadRafIdRef = useRef<number | null>(null);
+  const bargeInRafIdRef = useRef<number | null>(null);
   const vadHasSpeechRef = useRef(false);
   const vadSilenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const whisperRecordingStartRef = useRef(0);
@@ -312,6 +313,10 @@ export default function MirrorChamber() {
       currentAudioRef.current.pause();
       currentAudioRef.current.currentTime = 0;
       currentAudioRef.current = null;
+    }
+    if (bargeInRafIdRef.current) {
+      cancelAnimationFrame(bargeInRafIdRef.current);
+      bargeInRafIdRef.current = null;
     }
     isHeroSpeakingRef.current = false;
     setIsHeroSpeaking(false);
@@ -824,7 +829,7 @@ export default function MirrorChamber() {
           sendTurn(textToSend, false, durationSec);
           utteranceStartTimeRef.current = Date.now();
         }
-      }, 1000);
+      }, 1600); // Give the user a real thinking-pause window before treating speech as finished.
     };
 
     rec.onresult = (event: SpeechRecognitionEventLike) => {
@@ -888,7 +893,7 @@ export default function MirrorChamber() {
             sendTurn(textToSend, false, durationSec);
             utteranceStartTimeRef.current = Date.now();
           }
-        }, 1500);
+        }, 2000); // Longer pause tolerance so mid-thought silences don't get sent as a finished turn.
       }
     };
 
@@ -1077,7 +1082,7 @@ export default function MirrorChamber() {
             ) {
               mediaRecorderRef.current.stop();
             }
-          }, 900);
+          }, 1400); // Allow a real thinking-pause before assuming the user is done talking.
         }
       }
       vadRafIdRef.current = requestAnimationFrame(monitorVolume);
@@ -1141,6 +1146,82 @@ export default function MirrorChamber() {
     }
   }, [initSpeechRecognition, startWhisperListening]);
 
+  const stopBargeInWatch = useCallback(() => {
+    if (bargeInRafIdRef.current) {
+      cancelAnimationFrame(bargeInRafIdRef.current);
+      bargeInRafIdRef.current = null;
+    }
+  }, []);
+
+  // Real voice-triggered barge-in: while Hero's audio is playing, keep a lightweight mic-volume
+  // watch running. The instant the user actually starts talking (not background noise), cut
+  // Hero's playback and immediately start listening — capturing what they're already saying,
+  // instead of requiring a manual click to interrupt.
+  const watchForBargeIn = useCallback(async () => {
+    if (isMutedRef.current || !isCallActiveRef.current) return;
+    const ok = await initWhisperVAD();
+    if (!ok) return; // Mic unavailable (denied/unsupported) — falls back to manual click-to-interrupt only.
+
+    const ctx = vadAudioCtxRef.current;
+    const analyser = ctx?._analyser;
+    if (!analyser) return;
+
+    stopBargeInWatch();
+    const buf = new Uint8Array(analyser.fftSize);
+    let candidateStart = 0;
+    const BARGE_IN_RMS_THRESHOLD = 0.035; // Slightly higher than normal VAD to avoid Hero's own TTS bleed/echo false-triggering.
+    const BARGE_IN_SUSTAIN_MS = 180;
+
+    const tick = () => {
+      if (
+        !isHeroSpeakingRef.current ||
+        isMutedRef.current ||
+        !isCallActiveRef.current ||
+        isCeremonyFinishedRef.current
+      ) {
+        bargeInRafIdRef.current = null;
+        return;
+      }
+
+      analyser.getByteTimeDomainData(buf);
+      let sum = 0;
+      for (let i = 0; i < buf.length; i++) {
+        const v = (buf[i] - 128) / 128;
+        sum += v * v;
+      }
+      const rms = Math.sqrt(sum / buf.length);
+
+      if (rms > BARGE_IN_RMS_THRESHOLD) {
+        if (!candidateStart) candidateStart = Date.now();
+        if (Date.now() - candidateStart >= BARGE_IN_SUSTAIN_MS) {
+          bargeInRafIdRef.current = null;
+          stopAudio();
+          setCoreState("core-interrupted");
+          updateStatus("Got it — go ahead...", "cyan");
+          if (whisperEnabledRef.current) {
+            startWhisperListening();
+          } else {
+            initSpeechRecognition();
+            startRecognitionSafe();
+          }
+          return;
+        }
+      } else {
+        candidateStart = 0;
+      }
+      bargeInRafIdRef.current = requestAnimationFrame(tick);
+    };
+    bargeInRafIdRef.current = requestAnimationFrame(tick);
+  }, [
+    initSpeechRecognition,
+    initWhisperVAD,
+    startRecognitionSafe,
+    startWhisperListening,
+    stopAudio,
+    stopBargeInWatch,
+    updateStatus,
+  ]);
+
   const playSpeech = useCallback(
     async (
       text: string,
@@ -1154,6 +1235,7 @@ export default function MirrorChamber() {
       setIsHeroSpeaking(true);
       setCoreState("core-speaking");
       updateStatus("Hero is speaking...", "purple");
+      watchForBargeIn();
 
       let messageRendered = false;
       const revealMessage = () => {
@@ -1267,6 +1349,7 @@ export default function MirrorChamber() {
       stopAudio,
       stopRecognitionSafe,
       updateStatus,
+      watchForBargeIn,
     ]
   );
 
@@ -1296,12 +1379,10 @@ export default function MirrorChamber() {
   const triggerBargeIn = () => {
     stopAudio();
     setCoreState("core-interrupted");
-    setTimeout(() => {
-      if (isTurnInFlightRef.current || isHeroSpeakingRef.current) return;
-      setCoreState("core-listening");
-      updateStatus("Hero is listening... (Speak freely)", "emerald");
+    updateStatus("Got it — go ahead...", "cyan");
+    if (!isTurnInFlightRef.current) {
       startRecognitionSafe();
-    }, 300);
+    }
   };
 
   const startCall = async (overrideContext?: CeremonyContext) => {

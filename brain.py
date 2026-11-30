@@ -12,6 +12,7 @@ import os
 import re
 import json
 import ssl
+import asyncio
 import urllib.request
 from typing import Dict, List, Any, Optional, Tuple
 
@@ -607,7 +608,7 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
                 url,
                 json=payload,
                 headers={"Content-Type": "application/json"},
-                timeout=aiohttp.ClientTimeout(total=5.5),
+                timeout=aiohttp.ClientTimeout(total=4.0),
             ) as resp:
                 if resp.status != 200:
                     err_txt = await resp.text()
@@ -1102,17 +1103,41 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
         prosody_meta: Dict[str, Any],
         http_session: Any = None,
     ) -> Tuple[Optional[Tuple[str, bool, Optional[str], Optional[str]]], str]:
-        providers: List[Tuple[str, Any]] = [
-            ("groq", self.call_groq_llm_async),
-            ("gemini", self.call_gemini_llm_async),
-        ]
-        if not GROQ_API_KEY and not GEMINI_API_KEY:
-            providers.append(("claude", self.call_vps_claude_async))
-        for src_name, fn in providers:
-            res = await fn(user_msg_clean, emotion_meta, prosody_meta, http_session=http_session)
-            if res and res[0]:
-                return res, src_name
-        return None, "fallback"
+        """Race Groq & Gemini concurrently instead of sequentially — a failed/slow Groq call used
+        to add its full timeout as dead time before Gemini even started. Whichever responds first
+        with real content wins; the other in-flight request is cancelled."""
+        tasks: Dict[Any, str] = {}
+        if GROQ_API_KEY:
+            tasks[asyncio.ensure_future(
+                self.call_groq_llm_async(user_msg_clean, emotion_meta, prosody_meta, http_session=http_session)
+            )] = "groq"
+        if GEMINI_API_KEY:
+            tasks[asyncio.ensure_future(
+                self.call_gemini_llm_async(user_msg_clean, emotion_meta, prosody_meta, http_session=http_session)
+            )] = "gemini"
+
+        if not tasks:
+            res = await self.call_vps_claude_async(user_msg_clean, emotion_meta, prosody_meta, http_session=http_session)
+            return (res, "claude") if res and res[0] else (None, "fallback")
+
+        pending = set(tasks.keys())
+        try:
+            while pending:
+                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    try:
+                        res = task.result()
+                    except Exception:
+                        res = None
+                    if res and res[0]:
+                        for p in pending:
+                            p.cancel()
+                        return res, tasks[task]
+            return None, "fallback"
+        finally:
+            for p in pending:
+                if not p.done():
+                    p.cancel()
 
     def process_turn(
         self,
