@@ -333,9 +333,14 @@ class HeroBrain:
     def _missing_fields(self) -> List[str]:
         return [f for f in FIELD_ORDER if self._is_field_missing(f)]
 
-    def _force_skip(self, field: str) -> None:
+    def _force_skip(self, field: str, fill_placeholder: bool = False) -> None:
+        """Mark a field as resolved without a real answer.
+        fill_placeholder=True is for the "gave up after repeated attempts" safety net, where a
+        gentle generic line keeps the Mirror/board from looking broken. fill_placeholder=False
+        is for an EXPLICIT user "skip" — we honor that as a real decision and leave the field
+        genuinely empty instead of inventing content the user chose not to share."""
         self.skipped_fields.add(field)
-        if field == "user_name":
+        if field == "user_name" or not fill_placeholder:
             return
         if field in self.manifestation_data and not self.manifestation_data.get(field):
             self.manifestation_data[field] = DEFAULT_PLACEHOLDERS.get(field, "")
@@ -767,16 +772,34 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                 ]
             )
         )
+        # Two ways to catch a bare confirmation: (1) the whole message is built only out of
+        # filler/agreement words, or (2) it contains one of a few whole-phrase affirmation
+        # patterns regardless of which intensifier ("deeply", "genuinely", etc.) is mixed in —
+        # phrase matching avoids having to enumerate every possible intensifier word forever.
         is_bare_confirmation = bool(
-            words
-            and words <= {
-                "yes", "yeah", "yep", "ya", "haan", "ha", "ji", "sure", "true", "correct",
-                "right", "exactly", "totally", "absolutely", "that", "s", "it", "feels",
-                "so", "is", "the", "real", "me", "ok", "okay", "done",
-                "fair", "enough", "completely", "fine", "good", "cool", "agreed", "agree",
-                "definitely", "honestly", "basically", "pretty", "much", "very",
-            }
-            and len(msg_lower) < 40
+            (
+                words
+                and words <= {
+                    "yes", "yeah", "yep", "ya", "haan", "ha", "ji", "sure", "true", "correct",
+                    "right", "exactly", "totally", "absolutely", "that", "s", "it", "feels",
+                    "so", "is", "the", "real", "me", "ok", "okay", "done",
+                    "fair", "enough", "completely", "fine", "good", "cool", "agreed", "agree",
+                    "definitely", "honestly", "basically", "pretty", "much", "very",
+                }
+                and len(msg_lower) < 40
+            )
+            or (
+                len(msg_lower) < 40
+                and (
+                    # Allow one intensifier word in between ("feels deeply true", "feels so right")
+                    # so we don't have to enumerate every possible intensifier separately.
+                    re.search(r"\bfeels?\s+(?:\w+\s+)?(?:true|right|real|good|close)\b", msg_lower)
+                    or any(
+                        phrase in msg_lower
+                        for phrase in ["that's true", "so true", "fair enough", "sounds right", "sounds good"]
+                    )
+                )
+            )
         )
 
         prefix = "Got you. " if was_interrupted else ""
@@ -973,6 +996,11 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
         prior_target = self.last_targeted_field
         if prior_target and self._is_field_missing(prior_target):
             self.field_attempts[prior_target] = self.field_attempts.get(prior_target, 0) + 1
+            # Safety net: stop re-asking the same thing forever — after 3 unanswered attempts,
+            # skip it with a gentle placeholder BEFORE generating this turn's response, so we
+            # don't end up asking a now-irrelevant question about a field we just gave up on.
+            if self.field_attempts[prior_target] >= 3:
+                self._force_skip(prior_target, fill_placeholder=True)
 
         asking_about = None
         if llm_result and llm_result[0]:
@@ -996,7 +1024,7 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                     self.manifestation_data["user_name"] = self.user_name
             hero_response = reply
         else:
-            target = prior_target if prior_target and self._is_field_missing(prior_target) else (self._missing_fields()[0] if self._missing_fields() else None)
+            target = self._missing_fields()[0] if self._missing_fields() else None
             if target is None:
                 self.last_targeted_field = None
                 return self._enter_mirror_phase(), "ceremonial"
@@ -1013,15 +1041,10 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
         if was_interrupted and not any(p in hero_response.lower()[:40] for p in ("got you", "understood", "i hear you")):
             hero_response = f"Got you. {hero_response}"
 
-        # Safety net: stop re-asking the same thing forever — after 3 unanswered attempts on the
-        # field we just asked about, skip it with a gentle placeholder.
-        if prior_target and self.field_attempts.get(prior_target, 0) >= 3 and self._is_field_missing(prior_target):
-            self._force_skip(prior_target)
-
         missing = self._missing_fields()
         if not missing:
             ready_line = self._enter_mirror_phase()
-            hero_response = f"{hero_response.rstrip('.!?')}. {ready_line}" if hero_response else ready_line
+            hero_response = f"{hero_response.rstrip().rstrip('.!?')}. {ready_line}" if hero_response else ready_line
             self.last_targeted_field = None
             return hero_response, source
 
@@ -1030,7 +1053,7 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
         if not self._already_asks_a_question(hero_response):
             stay_q = self._next_question_for(next_target)
             if stay_q:
-                hero_response = f"{hero_response.rstrip('.!')}. {stay_q}".strip()
+                hero_response = f"{hero_response.rstrip().rstrip('.!?')}. {stay_q}".strip()
 
         return hero_response, source
 

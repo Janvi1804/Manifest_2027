@@ -403,10 +403,7 @@ async def _execute_chat_turn(
 
     safe_user_message = (user_message or "")[:2000]
 
-    if current_stage == 1 and not (context and context.get("user_name")):
-        brain = HeroBrain(context=context or {})
-        SESSION_STORE[sess_id] = brain
-    elif sess_id not in SESSION_STORE:
+    if sess_id not in SESSION_STORE:
         brain = HeroBrain(context=context or {})
         # Stateless fallback restore (e.g. serverless cold-start) if client passes backup state
         if context and isinstance(context.get("manifestation_board"), dict):
