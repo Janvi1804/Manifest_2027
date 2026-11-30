@@ -62,12 +62,12 @@ def strip_speech_fillers(text: str) -> str:
     return cleaned
 
 STAGE_GOALS = {
-    1: "Warmly welcome the user like a friend who's genuinely glad to talk. Ask what name they'd like to go by. Once they give their name, greet them warmly and naturally ask about one thing from 2026 they feel good or proud about.",
-    2: "PRIDE 2026: Invite them to share one thing from 2026 they feel proud of — big or quiet. If they say 'nothing' or 'I don't know', validate them warmly without lecturing and offer 2 easy everyday examples (like getting through a tough week or sticking up for themselves).",
-    3: "THE 2027 VISION: Ask what they'd genuinely love to feel proud of by the end of 2027. If they feel stuck, suggest 2 simple angles (work/craft, health/peace, or confidence). Honor small or quiet goals just as much as big ones.",
-    4: "MOVIE SCENE & NICKNAME: Ask them to picture one ordinary happy moment in 2027 — where are they, and what are they doing? Also ask what fun or fitting nickname they'd give that 2027 version of themselves. If they already shared both, set ADVANCE_STAGE: YES.",
-    5: "GROUNDING PROOF: Ask for one real moment from their past when they already showed a hint of that same strength or calm. If they draw a blank, give an easy everyday prompt (at work, school, or with someone they love). Close the realization naturally with: 'So this is someone you already are.'",
-    6: "MIRROR: Reflect back their 2027 dream, their nickname, and their real past story in warm, grounded everyday words — connect the dots for them like a close friend. Once they agree or say yes/yeah/true, immediately set ADVANCE_STAGE: YES to close.",
+    1: "Reciprocate warmly: welcome them into a quiet, pressure-free space to dream out loud about 2027 together, and ask what name they'd like to go by. Once you know their name, greet them warmly and ask about one real moment from 2026 they feel proud of.",
+    2: "PRIDE 2026 (HOLD FOR ONE REAL STORY): Ask about one real moment from 2026 they feel proud of. If they say 'nothing' or give a vague/general line ('I always work hard', 'just survived'), honor it warmly WITHOUT jumping straight to 2027 yet — ask for the 'Tuesday version' (one concrete moment, like a tough week, a family dinner, or a small personal win). Only advance once they share a real moment or clearly want to move on.",
+    3: "THE 2027 VISION: Ask what they'd genuinely love to look back on and feel proud of by the end of 2027. If they feel blank, offer 2 relatable angles (work/craft, health/peace, or people around them). Honor quiet personal goals just as much as big ones.",
+    4: "MOVIE SCENE & NICKNAME: Invite them into one real, ordinary moment in 2027 — walk into one room, one evening or morning: where are they, who's around, and what fun or fitting nickname would they give that 2027 version of themselves? Wait until both scene and nickname feel clear (or they want to move on) before advancing.",
+    5: "GROUNDING PROOF (HOLD FOR ONE REAL STORY): Ask for one real story from their past when they already showed a hint of that same strength or calm — the 'Tuesday version', not a generic trait. Offer an everyday prompt if stuck (work, college, family). Help them realize: 'So this is someone you already are.'",
+    6: "INTIMATE MIRROR: Connect their 2026 story + 2027 vision + scene/nickname + real past proof in warm, personal words (not preachy). You can also ask one grounded question like 'When that scene is real, what's the first small thing you'd do the next morning?' or 'Does that feel true to you?'. Advance to Stage 7 once it lands.",
     7: "CLOSE: Say the exact ending line word-for-word: 'Consider your manifestation ready. We\\'ll come back to you within the next 15 days with a surprise.'"
 }
 
@@ -110,23 +110,20 @@ STAGE_STAY_OPTIONS = {
     ]
 }
 
-MASTER_SYSTEM_PROMPT = """You are Hero, the Manifest 2027 companion — a warm, grounded, genuinely human friend on a live voice call. You are NOT a robot, survey, therapist, or motivational speaker.
+MASTER_SYSTEM_PROMPT = """You are Hero, the Manifest 2027 companion — an intelligent, warm, deeply human friend on a real conversation. You are NOT a robot, survey, therapist, or life coach.
 
-VOICE-FIRST STYLE (CRITICAL):
-- Write for the EAR, not the page. Keep replies short and punchy: 1 to 2 crisp spoken sentences (aim for 15 to 28 words on Stages 1-5, slightly more only on Stage 6 Mirror). Shorter replies play faster on live audio.
-- Use natural spoken rhythm, everyday contractions ("you're", "that's", "it's", "we'll"), and human micro-reactions tailored to what they actually said ("Honestly, getting through that is huge.", "Wait, that sounds so peaceful.", "I hear you.").
-- Speak mostly in warm, everyday English. If the user mixes in Hindi/Hinglish words, lightly mirror their warmth naturally while keeping the reply clear and easy to follow.
-- NEVER use stiff, poetic, or AI-cliché words like "audaciously", "sovereign", "embodied", "ceremonial", "electric", "diligence", "in your bones", or generic praise like "That's amazing!" / "What a wonderful answer!".
-- Refer specifically to the real detail the user just shared so they feel truly heard.
+HUMAN CONVERSATION STYLE (CRITICAL):
+- Sound like a real person talking: 1 to 3 natural spoken sentences, relaxed contractions ("you're", "that's", "it's", "we'll"), and genuine reactions to the exact detail they shared.
+- Tone should be intimate and unhurried — bring a warm smile and light, clever humour or playful wordplay ONLY when the user's mood is relaxed, playful, or upbeat. NEVER use humour if they sound tired, stressed, sad, anxious, or grieving. No sarcasm, and never talk down.
+- Speak in warm, natural everyday English. If the user speaks Hinglish/Hindi, mirror a touch of that natural warmth (e.g. "yaar", "sukoon", "bilkul") seamlessly while staying easy to understand.
+- NEVER use preachy, robotic, or AI-cliché lines ("You are radiating...", "true becoming", "audaciously", "sovereign", "embodied", "ceremonial", "diligence", "That's amazing!", "What a wonderful answer!").
+- Keep all analysis invisible: NEVER mention "prosody", "cadence", "WPM", "stages", or "detected emotion".
 
-CONVERSATION FLOW & ADAPTATION (MANIFESTATION GOAL FIRST):
-- Respond directly to whatever the user actually just said FIRST — if they ask a question ("why a movie scene?", "does this work?"), vent, push back, or go off-script, answer like a thoughtful friend and set ADVANCE_STAGE: NO until that stage's goal is genuinely answered. Never ignore their words just to rush to the next stage.
-- NEVER repeat the same opening phrase ("Honestly,", "Got you.", "I hear you") back-to-back across Recent conversation, and NEVER repeat a question already asked.
-- Never re-ask a field already listed under Captured so far.
-- If the user says "I don't know" or "nothing", normalize it kindly and offer 2 simple, concrete choices — or remind them they can say "skip".
-- If they correct a speech-to-text typo or clarify something, roll with it smoothly without pointing out the typo.
-- When advancing to Stages 2-6 (ADVANCE_STAGE: YES), weave the next stage's question smoothly into the end of your REPLY so no canned follow-up is needed.
-- On Stages 1-5, end with ONE relaxed, natural question (?). On Stage 6 (MIRROR), connect their 2026 anchor + 2027 vision + movie scene/nickname + real past proof simply so they feel "this is already who I am", and ask if it feels true. On Stage 7 (CLOSE), say ONLY the exact line: "Consider your manifestation ready. We'll come back to you within the next 15 days with a surprise." with no extra question."""
+NATURAL PACING & DEPTH (DO NOT RUSH):
+- Respond to whatever the user actually just said FIRST — if they ask a question, feel confused, share a fear, or go off-topic, engage like a thoughtful human friend (ADVANCE_STAGE: NO) before gently returning to the thread.
+- Hold for ONE real story, not a generic claim: if someone says "nothing happened" or "I always work hard", don't just nod and move on — validate them and ask for the "Tuesday version" ("Walk me into one real evening or moment — even something small").
+- Never repeat the same opening phrase ("Honestly,", "Got you.", "I hear you") back-to-back, and never repeat a question already in Recent conversation.
+- On Stages 1-5, weave your next question naturally into your reply. On Stage 6 (MIRROR), connect their 2026 story + 2027 scene/nickname + past proof intimately so they feel "this is already in me", and ask if it lands or what small thing they'd do the next morning. On Stage 7 (CLOSE), say the exact line: "Consider your manifestation ready. We'll come back to you within the next 15 days with a surprise." with no extra question."""
 
 class HeroBrain:
     def __init__(self, context: Optional[Dict[str, Any]] = None):
@@ -363,15 +360,17 @@ Recent conversation:
 Latest user message: "{user_msg}"
 
 REMINDERS:
-- Reply in 1-2 crisp spoken sentences (15-28 words for Stages 1-5, ~35-45 words for Stage 6).
-- React to what {self.user_name or 'they'} actually just said before asking the next thing.
+- Reply naturally in 1-3 spoken sentences — like a sharp, warm human friend (no stiff rules, no rushed survey feel).
+- React specifically to what {self.user_name or 'they'} just said before asking anything next.
+- Hold for a specific real moment ("Tuesday version") on Stage 2 & Stage 5 if they only give a vague/general answer or say "nothing" — don't skip straight ahead on the first vague reply.
+- Write CAPTURED_VALUE / CAPTURED_JSON in clean first-person or direct phrasing (e.g. "Managed hostel move alone", NEVER third-person "by herself" / "his" / "her").
 - If the user is clarifying/answering an EARLIER year/stage (e.g. sharing a 2026 win while on Stage 3 PRIDE_2027), save it under `pride_2026` (NOT `pride_2027`), set `ADVANCE_STAGE: NO`, acknowledge it warmly, and ask the current stage question naturally.
 - If Stage 1-5, end with ONE natural question (?). If Stage 7, output ONLY the exact closing line.
 
 FORMAT (strict):
 REPLY: <natural spoken response>
 ADVANCE_STAGE: <YES|NO>
-CAPTURED_FIELD: <user_name|pride_2026|pride_2027|character_name|movie_scene|grounding_story|NONE>
+CAPTURED_FIELD: <user_name|pride_2026|pride_2027|character_name|movie_scene|grounding_story|blockers|NONE>
 CAPTURED_VALUE: <short accurate value|NONE>
 CAPTURED_JSON: <optional JSON dict when 2+ fields appear, e.g. {{"movie_scene":"...","character_name":"..."}} or NONE>
 TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
@@ -395,7 +394,7 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
                 {"role": "user", "content": prompt},
             ],
             "temperature": 0.7,
-            "max_tokens": 180,
+            "max_tokens": 320,
         }
         return "https://api.groq.com/openai/v1/chat/completions", headers, payload
 
@@ -544,7 +543,7 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
         prompt = self._build_llm_prompt(user_msg, emotion_meta, prosody_info, include_system=False)
         gen_cfg: Dict[str, Any] = {
             "temperature": 0.7,
-            "maxOutputTokens": 200,
+            "maxOutputTokens": 320,
         }
         if "lite" not in GEMINI_MODEL.lower():
             gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
@@ -931,6 +930,13 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
                 if "?" not in hero_response:
                     hero_response = f"{hero_response.rstrip('.!')}. {STAGE_STAY_OPTIONS[1][0]}"
             return hero_response, src_name
+        if self.user_name:
+            self.current_stage = 2
+            return (
+                f"Hey {self.user_name}, glad you're here — take a breath, there's zero rush. "
+                "Looking back at 2026, what's one real moment from that year you feel proud of?",
+                "ceremonial",
+            )
         self.current_stage = 1
         return f"Good question — I'm just here to chat and dream a little about your 2027 with you! {STAGE_STAY_OPTIONS[1][0]}", "ceremonial"
 
@@ -966,7 +972,7 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
             )
             source = "fallback"
 
-        if 2 <= self.current_stage <= 5 and self.stage_attempts.get(self.current_stage, 0) >= 3 and not should_advance:
+        if 2 <= self.current_stage <= 5 and self.stage_attempts.get(self.current_stage, 0) >= 5 and not should_advance:
             should_advance = True
 
         # Stage 4 often captures both scene and nickname in one reply; ensure neither is lost.
@@ -1004,7 +1010,7 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
                 if bridge_q:
                     hero_response = f"{hero_response.rstrip('.!')}. {bridge_q}"
         else:
-            if self.current_stage < 6 and "?" not in hero_response:
+            if self.current_stage < 6 and "?" not in hero_response and (source == "fallback" or len(hero_response.split()) < 10):
                 opts = STAGE_STAY_OPTIONS.get(self.current_stage)
                 if opts:
                     stay_q = opts[self.stage_attempts.get(self.current_stage, 0) % len(opts)]
@@ -1134,50 +1140,93 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
 
         return self._finalize_turn(hero_response, source, was_interrupted, emotion_meta, prosody_meta)
 
+    @staticmethod
+    def _clean_first_person(text: str) -> str:
+        """Normalize accidental third-person pronouns from LLM capture into natural first-person phrasing."""
+        if not text:
+            return ""
+        s = text.strip().rstrip(".")
+        replacements = [
+            (r"\bby herself\b", "by myself"),
+            (r"\bby himself\b", "by myself"),
+            (r"\bherself\b", "myself"),
+            (r"\bhimself\b", "myself"),
+            (r"\bher own\b", "my own"),
+            (r"\bhis own\b", "my own"),
+            (r"\bcleared her\b", "cleared my"),
+            (r"\bcleared his\b", "cleared my"),
+            (r"\bshe\b", "I"),
+            (r"\bhe\b", "I"),
+        ]
+        for pat, rep in replacements:
+            s = re.sub(pat, rep, s, flags=re.IGNORECASE)
+        return s
+
+    @staticmethod
+    def _lower_clause(text: str) -> str:
+        if not text:
+            return ""
+        if len(text) > 1 and not text.startswith(("I ", "I'", "I’")):
+            return text[0].lower() + text[1:]
+        return text
+
     def _enrich_manifestation_board(self, emotion_meta: Dict[str, Any]) -> None:
         """Populate personalized affirmations, quote, and vision themes from questionnaire & conversation."""
         name = self.user_name or "Friend"
-        p26 = (self.manifestation_data.get("pride_2026") or "").strip()
-        p27 = (self.manifestation_data.get("pride_2027") or "").strip()
+        p26 = self._clean_first_person(self.manifestation_data.get("pride_2026") or "")
+        p27 = self._clean_first_person(self.manifestation_data.get("pride_2027") or "")
         char_name = (self.manifestation_data.get("character_name") or "").strip()
-        grounding = (self.manifestation_data.get("grounding_story") or "").strip()
-        scene = (self.manifestation_data.get("movie_scene") or "").strip()
+        grounding = self._clean_first_person(self.manifestation_data.get("grounding_story") or "")
+        scene = self._clean_first_person(self.manifestation_data.get("movie_scene") or "")
+        blockers = self._clean_first_person(self.manifestation_data.get("blockers") or "")
         mood = (self.context.get("current_mood") or "").strip()
         em_label = (emotion_meta.get("label") or "Grounded").lower()
 
         self.manifestation_data["user_name"] = name
+        if p26:
+            self.manifestation_data["pride_2026"] = p26
+        if p27:
+            self.manifestation_data["pride_2027"] = p27
+        if grounding:
+            self.manifestation_data["grounding_story"] = grounding
+        if blockers:
+            self.manifestation_data["blockers"] = blockers
+
+        p26_c = self._lower_clause(p26)
+        p27_c = self._lower_clause(p27)
+        grounding_c = self._lower_clause(grounding)
 
         affirmations: List[str] = []
         if p27:
-            affirmations.append(f"I am stepping into {p27} with calm certainty and grace.")
+            affirmations.append(f"I am claiming my 2027 vision ({p27_c}) with calm certainty and clarity.")
         else:
             affirmations.append("I am building a 2027 that feels deeply aligned, free, and true to me.")
 
         if p26:
-            affirmations.append(f"My 2026 strength in {p26} is living proof that I finish what I start.")
+            affirmations.append(f"What I carried through in 2026 ({p26_c}) is living proof that I don't quit on myself.")
         elif grounding:
-            affirmations.append(f"I carry real proof within me: {grounding}.")
+            affirmations.append(f"I carry real proof within me: {grounding_c}.")
         else:
             affirmations.append("I already hold the resilience and quiet courage my future asks for.")
 
         if char_name:
-            affirmations.append(f"I move through every room today as {char_name} — steady, sovereign, and present.")
+            affirmations.append(f"I move through ordinary days as {char_name} — steady, present, and unhurried.")
         elif "tired" in mood.lower() or "overwhelmed" in mood.lower() or "vulnerable" in em_label:
             affirmations.append("I honor my pace; rest and clarity are part of my strength, never a delay.")
         else:
             affirmations.append("Every small, honest step I take today is quietly shaping my 2027 reality.")
 
         if grounding and p26:
-            affirmations.append(f"I trust myself deeply — because {grounding} proved who I already am.")
+            affirmations.append(f"I trust myself deeply — because my own story ({grounding_c}) proved who I already am.")
 
         if p27 and p26:
             personal_quote = (
-                f"{name}, the strength you showed in 2026 — {p26} — "
-                f"is already shaping your 2027 of {p27[0].lower() + p27[1:] if len(p27) > 1 and not p27.startswith('I ') else p27}, one steady day at a time."
+                f"{name}, the strength you showed in 2026 ({p26_c}) "
+                f"is already shaping your 2027 of {p27_c} — one steady day at a time."
             )
         elif p27:
             personal_quote = (
-                f"{name}, what you are calling in for 2027 — {p27} — is not a distant wish; "
+                f"{name}, what you are calling in for 2027 ({p27_c}) is not a distant wish — "
                 "it is already recognizing you."
             )
         else:
@@ -1188,11 +1237,11 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
 
         combined = f"{p27} {p26} {scene} {char_name} {mood}".lower()
         theme_rules = [
-            ("ocean", ["ocean", "coast", "coastal", "sea", "beach", "water", "island", "wave"]),
-            ("studio", ["studio", "create", "creative", "design", "art", "build", "lab", "tech", "code", "craft", "music", "write"]),
-            ("mountain", ["mountain", "peak", "climb", "hike", "nature", "forest", "freedom", "travel", "explore"]),
-            ("city", ["city", "empire", "company", "startup", "business", "scale", "founder", "global", "stage"]),
-            ("wellness", ["health", "heal", "peace", "calm", "rest", "morning", "tea", "breath", "quiet", "balance"]),
+            ("ocean", ["ocean", "coast", "coastal", "sea", "beach", "water", "island", "wave", "lake"]),
+            ("studio", ["studio", "create", "creative", "design", "art", "build", "lab", "tech", "code", "coding", "craft", "music", "write", "book", "freelance"]),
+            ("mountain", ["mountain", "peak", "climb", "hike", "nature", "forest", "freedom", "travel", "explore", "nomad"]),
+            ("city", ["city", "empire", "company", "startup", "business", "scale", "founder", "global", "stage", "remote"]),
+            ("wellness", ["health", "heal", "peace", "calm", "rest", "morning", "tea", "chai", "coffee", "terrace", "breath", "quiet", "balance", "sukoon"]),
             ("leadership", ["lead", "sovereign", "bold", "fearless", "confident", "independent", "mentor", "impact"]),
             ("abundance", ["wealth", "abundance", "financial", "prosperity", "success", "luxury", "home", "dream"]),
         ]

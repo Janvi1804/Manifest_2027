@@ -102,34 +102,51 @@ export default function PreCallQuestionnaire({
 
         <div>
           <label className="block text-slate-700 font-semibold mb-1">
-            3. One thing in 2026 you&apos;re proud of
+            3. One thing in 2026 you&apos;re proud of{" "}
+            <span className="text-slate-400 font-normal">(optional)</span>
           </label>
           <input
             type="text"
             value={pride2026}
             onChange={(e) => setPride2026(e.target.value)}
             placeholder="Big or quiet — e.g. staying strong, launching my work..."
-            required
             className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-slate-800 placeholder-slate-400 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/10 font-medium"
           />
         </div>
 
         <div>
           <label className="block text-slate-700 font-semibold mb-1">
-            4. Your biggest dream for 2027
+            4. Your biggest dream for 2027{" "}
+            <span className="text-slate-400 font-normal">(optional)</span>
           </label>
           <input
             type="text"
             value={pride2027}
             onChange={(e) => setPride2027(e.target.value)}
             placeholder="e.g. Creative freedom, calm mornings, my own company..."
-            required
             className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-slate-800 placeholder-slate-400 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/10 font-medium"
           />
         </div>
       </div>
 
-      <div className="pt-2 flex items-center justify-end">
+      <div className="pt-2 flex flex-col-reverse sm:flex-row items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() =>
+            onSubmitAndStart({
+              user_name: name.trim(),
+              preferred_language: "English",
+              current_mood: mood,
+              pride2026: "",
+              pride2027: "",
+              characterNameIdea: "",
+              coreQualities: [],
+            })
+          }
+          className="w-full sm:w-auto text-slate-500 hover:text-slate-800 font-semibold px-4 py-2 rounded-xl text-xs transition cursor-pointer"
+        >
+          Skip &amp; just talk
+        </button>
         <button
           type="submit"
           className="w-full sm:w-auto bg-gradient-to-r from-cyan-500 via-blue-600 to-purple-600 hover:opacity-95 text-white font-bold px-6 py-2.5 rounded-xl text-xs shadow-md shadow-blue-500/20 transition transform hover:scale-[1.01] active:scale-95 cursor-pointer"

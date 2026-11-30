@@ -50,7 +50,7 @@ const VISION_THEME_MAP: Record<string, ThemeVisual> = {
     title: "Calm Command",
     subtitle: "Steady presence in every room",
     imageUrl:
-      "https://images.unsplash.com/photo-1517245386807-bb43f82c33c4?auto=format&fit=crop&w=700&q=80",
+      "https://images.unsplash.com/photo-1522202176988-66273c2fd55f?auto=format&fit=crop&w=700&q=80",
     gradient: "from-purple-600/80 to-fuchsia-800/80",
   },
   abundance: {
@@ -109,6 +109,7 @@ export default function VisionBoard({
   onBackToCall,
 }: VisionBoardProps) {
   const [miroConfigured, setMiroConfigured] = useState<boolean | null>(null);
+  const [showMiroSetup, setShowMiroSetup] = useState(false);
   const [customMiroToken, setCustomMiroToken] = useState("");
   const [isCreatingMiro, setIsCreatingMiro] = useState(false);
   const [miroError, setMiroError] = useState("");
@@ -206,68 +207,80 @@ export default function VisionBoard({
         )}
       </div>
 
-      {/* Miro Board Export & Live Embed */}
-      <div className="bg-amber-50/70 border border-amber-200/90 rounded-2xl p-4 space-y-3 shadow-xs">
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 block">
-              Miro Board Integration
-            </span>
-            <p className="text-[11px] text-slate-600 font-medium">
-              {miroResult
-                ? `Live Miro board created (${miroResult.items_created} items added).`
-                : "Generate this Vision Board directly on Miro with images, sticky-note affirmations & quote."}
-            </p>
+      {/* Miro Board Export (shown cleanly when configured, or tucked behind an optional link) */}
+      {(miroConfigured === true || miroResult || showMiroSetup) ? (
+        <div className="bg-amber-50/70 border border-amber-200/90 rounded-2xl p-4 space-y-3 shadow-xs">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 block">
+                Miro Board Export
+              </span>
+              <p className="text-[11px] text-slate-600 font-medium">
+                {miroResult
+                  ? `Live Miro board created (${miroResult.items_created} items added).`
+                  : "Save this Vision Board as an interactive Miro board."}
+              </p>
+            </div>
+
+            {miroResult ? (
+              <a
+                href={miroResult.view_link}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-3.5 py-2 rounded-xl text-xs transition shrink-0"
+              >
+                Open in Miro ↗
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={handleCreateMiroBoard}
+                disabled={isCreatingMiro}
+                className="bg-gradient-to-r from-amber-500 to-orange-500 hover:opacity-95 disabled:opacity-60 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-sm transition cursor-pointer shrink-0"
+              >
+                {isCreatingMiro ? "Creating Miro Board..." : "Create on Miro ✦"}
+              </button>
+            )}
           </div>
 
-          {miroResult ? (
-            <a
-              href={miroResult.view_link}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="bg-slate-900 hover:bg-slate-800 text-white font-bold px-3.5 py-2 rounded-xl text-xs transition shrink-0"
-            >
-              Open in Miro ↗
-            </a>
-          ) : (
-            <button
-              type="button"
-              onClick={handleCreateMiroBoard}
-              disabled={isCreatingMiro}
-              className="bg-gradient-to-r from-amber-500 to-orange-500 hover:opacity-95 disabled:opacity-60 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-sm transition cursor-pointer shrink-0"
-            >
-              {isCreatingMiro ? "Creating Miro Board..." : "Create on Miro ✦"}
-            </button>
+          {!miroResult && miroConfigured === false && (
+            <div className="space-y-1.5">
+              <input
+                type="password"
+                value={customMiroToken}
+                onChange={(e) => setCustomMiroToken(e.target.value)}
+                placeholder="Paste your Miro OAuth token to export"
+                className="w-full bg-white border border-amber-200 rounded-xl px-3 py-2 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-amber-500"
+              />
+            </div>
+          )}
+
+          {miroError && (
+            <p className="text-[11px] text-rose-600 font-semibold">{miroError}</p>
+          )}
+
+          {miroResult && (
+            <div className="rounded-xl overflow-hidden border border-amber-200 bg-white">
+              <iframe
+                src={miroResult.embed_url}
+                className="w-full h-72 border-0"
+                allow="fullscreen; clipboard-read; clipboard-write"
+                title="Miro 2027 Manifestation Board"
+              />
+            </div>
           )}
         </div>
-
-        {!miroResult && miroConfigured === false && (
-          <div className="space-y-1.5">
-            <input
-              type="password"
-              value={customMiroToken}
-              onChange={(e) => setCustomMiroToken(e.target.value)}
-              placeholder="Paste Miro OAuth Access Token (or set MIRO_ACCESS_TOKEN in Vercel)"
-              className="w-full bg-white border border-amber-200 rounded-xl px-3 py-2 text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:border-amber-500"
-            />
-          </div>
-        )}
-
-        {miroError && (
-          <p className="text-[11px] text-rose-600 font-semibold">{miroError}</p>
-        )}
-
-        {miroResult && (
-          <div className="rounded-xl overflow-hidden border border-amber-200 bg-white">
-            <iframe
-              src={miroResult.embed_url}
-              className="w-full h-72 border-0"
-              allow="fullscreen; clipboard-read; clipboard-write"
-              title="Miro 2027 Manifestation Board"
-            />
-          </div>
-        )}
-      </div>
+      ) : (
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={() => setShowMiroSetup(true)}
+            className="text-[11px] font-semibold text-slate-400 hover:text-amber-700 transition cursor-pointer"
+          >
+            Export to Miro ↗
+          </button>
+        </div>
+      )}
 
       {/* Vision Moodboard Images */}
       <div>

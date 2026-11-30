@@ -14,13 +14,23 @@ import type {
 } from "@/types/manifest";
 
 const STAGE_NAMES: Record<number, string> = {
-  1: "1. Welcome Ritual",
-  2: "2. 2026 Feat & Pride",
-  3: "3. 2027 Audacity Gap",
-  4: "4. The Movie & Character",
-  5: "5. Grounding Proof",
-  6: "6. Sacred Mirror",
-  7: "7. Ceremonial Close",
+  1: "1. Welcome",
+  2: "2. 2026 Reflection",
+  3: "3. 2027 Vision",
+  4: "4. Your 2027 Scene",
+  5: "5. Real Proof",
+  6: "6. The Mirror",
+  7: "7. Manifestation Ready",
+};
+
+const STAGE_FRIENDLY_LABELS: Record<string, string> = {
+  OPEN: "Welcome",
+  PRIDE_2026: "2026 Reflection",
+  PRIDE_2027: "2027 Vision",
+  MOVIE_SCENE_AND_CHARACTER: "Your Scene",
+  GROUNDING: "Real Proof",
+  MIRROR: "The Mirror",
+  CLOSE: "Ready",
 };
 
 const STAGE1_GREETING =
@@ -164,7 +174,6 @@ export default function MirrorChamber() {
   const [statusLabel, setStatusLabel] = useState("Ready to Begin Ceremony");
   const [statusColor, setStatusColor] = useState<StatusColor>("cyan");
   const [ringColor, setRingColor] = useState<string>("rgba(0, 210, 255, 0.35)");
-  const [wpmValue, setWpmValue] = useState<number>(135);
   const [sessionId, setSessionId] = useState<string>("");
   const [boardData, setBoardData] = useState<ManifestationBoardData>({});
   const [activeTab, setActiveTab] = useState<"call" | "board">("call");
@@ -508,10 +517,6 @@ export default function MirrorChamber() {
         currentVoicePitchRef.current = em.voice_pitch || "+0Hz";
       }
 
-      if (data.prosody) {
-        setWpmValue(data.prosody.wpm);
-      }
-
       if (data.manifestation_board) {
         setBoardData(data.manifestation_board);
       }
@@ -559,7 +564,7 @@ export default function MirrorChamber() {
       }
 
       setCoreState("core-idle");
-      updateStatus("Hero is sensing emotion & prosody...", "purple");
+      updateStatus("Hero is thinking...", "purple");
 
       if (currentTurnAbortControllerRef.current) {
         try {
@@ -1497,7 +1502,7 @@ export default function MirrorChamber() {
                 MANIFEST 2027
               </h1>
               <span className="text-[10px] font-semibold uppercase tracking-wider text-cyan-700 bg-cyan-50 px-2.5 py-0.5 rounded-full border border-cyan-200/60">
-                Prosody &amp; Arc Aware
+                2027 Reflection Space
               </span>
             </div>
             <p className="text-[11px] text-slate-400 font-medium">
@@ -1685,13 +1690,6 @@ export default function MirrorChamber() {
                 </button>
               )}
             </div>
-
-            <div className="flex items-center space-x-1 bg-slate-100 px-2.5 py-1.5 rounded-xl text-[11px] font-medium text-slate-600">
-              <span className="text-slate-400">Pace:</span>
-              <span className="text-purple-700 font-bold font-mono">
-                {wpmValue} WPM
-              </span>
-            </div>
           </div>
 
           {/* Voice Selector Dropdown */}
@@ -1785,7 +1783,7 @@ export default function MirrorChamber() {
                         </span>
                         {msg.stageName && (
                           <span className="text-[10px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full border border-slate-200 font-medium">
-                            {msg.stageName}
+                            {STAGE_FRIENDLY_LABELS[msg.stageName] || msg.stageName}
                           </span>
                         )}
                       </div>
