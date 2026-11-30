@@ -521,11 +521,12 @@ export default function MirrorChamber() {
         setBoardData(data.manifestation_board);
       }
 
+      isTurnInFlightRef.current = false;
+      appendMessage("hero", data.hero_response, false, data.stage_name || "");
+
       playSpeechRef.current(
         data.hero_response,
-        () => {
-          appendMessage("hero", data.hero_response, false, data.stage_name || "");
-        },
+        null,
         data.audio_base64 || null
       );
 
@@ -546,7 +547,7 @@ export default function MirrorChamber() {
       isManualText = false
     ) => {
       if (isCeremonyFinishedRef.current && userMessage) return;
-      if (isTurnInFlightRef.current && !wasInterrupted) return;
+      if (isTurnInFlightRef.current && !wasInterrupted && !isManualText) return;
 
       isTurnInFlightRef.current = true;
       accumulatedTranscriptRef.current = "";
@@ -602,16 +603,21 @@ export default function MirrorChamber() {
           return;
         }
 
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
         const data: TurnApiResponse = await resp.json();
         applyTurnResponse(data);
       } catch (err: unknown) {
         if (err instanceof Error && err.name === "AbortError") {
-          isTurnInFlightRef.current = false;
           return;
         }
         console.error("Chat turn error:", err);
         updateStatus("Connection reconnecting...", "cyan");
-        isTurnInFlightRef.current = false;
+      } finally {
+        if (currentTurnAbortControllerRef.current === controller) {
+          isTurnInFlightRef.current = false;
+        }
       }
     },
     [appendMessage, applyTurnResponse, stopRecognitionSafe, updateStatus]
@@ -667,9 +673,11 @@ export default function MirrorChamber() {
           isTurnInFlightRef.current = false;
           return;
         }
+        if (!resp.ok) {
+          throw new Error(`HTTP ${resp.status}`);
+        }
         const data: TurnApiResponse = await resp.json();
         if (data.empty_speech || !data.user_transcript) {
-          isTurnInFlightRef.current = false;
           if (
             isCallActiveRef.current &&
             !isHeroSpeakingRef.current &&
@@ -685,17 +693,19 @@ export default function MirrorChamber() {
       } catch (err: unknown) {
         clearTimeout(thinkingPulseTimer);
         if (err instanceof Error && err.name === "AbortError") {
-          isTurnInFlightRef.current = false;
           return;
         }
         console.warn("Voice turn error:", err);
-        isTurnInFlightRef.current = false;
         if (
           isCallActiveRef.current &&
           !isHeroSpeakingRef.current &&
           !isCeremonyFinishedRef.current
         ) {
           startWhisperListeningRef.current();
+        }
+      } finally {
+        if (currentTurnAbortControllerRef.current === controller) {
+          isTurnInFlightRef.current = false;
         }
       }
     },
@@ -1287,6 +1297,7 @@ export default function MirrorChamber() {
     stopAudio();
     setCoreState("core-interrupted");
     setTimeout(() => {
+      if (isTurnInFlightRef.current || isHeroSpeakingRef.current) return;
       setCoreState("core-listening");
       updateStatus("Hero is listening... (Speak freely)", "emerald");
       startRecognitionSafe();
@@ -1478,9 +1489,10 @@ export default function MirrorChamber() {
     currentSessionIdRef.current = nextId;
     setSessionId(nextId);
     }
-    const wasInterrupted = isHeroSpeakingRef.current;
-    if (isHeroSpeakingRef.current) triggerBargeIn();
-    sendTurn(val, wasInterrupted, 0.0, true);
+    if (isHeroSpeakingRef.current) {
+      stopAudio();
+    }
+    sendTurn(val, false, 0.0, true);
   };
 
   return (
