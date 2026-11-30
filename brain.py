@@ -773,6 +773,8 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                 "yes", "yeah", "yep", "ya", "haan", "ha", "ji", "sure", "true", "correct",
                 "right", "exactly", "totally", "absolutely", "that", "s", "it", "feels",
                 "so", "is", "the", "real", "me", "ok", "okay", "done",
+                "fair", "enough", "completely", "fine", "good", "cool", "agreed", "agree",
+                "definitely", "honestly", "basically", "pretty", "much", "very",
             }
             and len(msg_lower) < 40
         )
