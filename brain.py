@@ -184,7 +184,8 @@ class HeroBrain:
         "you", "me", "my", "your", "we", "they", "it", "this", "that", "about",
         "please", "do", "does", "did", "is", "are", "was", "were", "am", "im",
         "he", "she", "i", "the", "a", "an", "name", "recipe", "weather", "time",
-        "meaning", "ceremony", "manifest", "not", "know", "hai", "hoon", "hu", "hun"
+        "meaning", "ceremony", "manifest", "not", "know", "hai", "hoon", "hu", "hun",
+        "and", "but", "feeling", "feel", "kinda", "sort", "really", "just", "so",
     }
 
     @classmethod
@@ -642,6 +643,17 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
                 ]
             )
         )
+        # A bare "yes/that's it/feels true" reply carries no actual story content — don't let it
+        # get saved verbatim into a manifestation_board field (e.g. pride_2027 = "yes that feels true").
+        is_bare_confirmation = bool(
+            words
+            and words <= {
+                "yes", "yeah", "yep", "ya", "haan", "ha", "ji", "sure", "true", "correct",
+                "right", "exactly", "totally", "absolutely", "that", "s", "it", "feels",
+                "so", "is", "the", "real", "me", "ok", "okay", "done",
+            }
+            and len(msg_lower) < 40
+        )
 
         prefix = "Got you. " if was_interrupted else ""
 
@@ -690,13 +702,13 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
                     f"{prefix}Hey {self.user_name}, glad you're here. Take an easy breath — looking back at 2026, what's one thing you feel proud of, big or quiet?",
                     False,
                 )
-            if is_evasive or hesitation_bridge:
+            if is_evasive or is_bare_confirmation or hesitation_bridge:
                 if self.stage_attempts[2] <= 1:
                     return (
                         f"{prefix}{hesitation_bridge}Honestly, some years are just heavy and getting through them takes a lot. Was there even one tough day you made it through, or one small choice you made for yourself in 2026?",
                         False,
                     )
-                self.manifestation_data["pride_2026"] = user_msg or "quiet resilience through hard days"
+                self.manifestation_data["pride_2026"] = (user_msg if not is_bare_confirmation else "") or "quiet resilience through hard days"
                 return (
                     f"{prefix}That's completely okay, {self.user_name} — you don't need a highlight reel for 2026 to count. Looking ahead to 2027, what's one thing you'd really love to feel proud of?",
                     True,
@@ -710,13 +722,13 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
 
         elif self.current_stage == 3:
             self.stage_attempts[3] += 1
-            if is_evasive or len(msg_lower) < 4:
+            if is_evasive or is_bare_confirmation or len(msg_lower) < 4:
                 if self.stage_attempts[3] <= 1:
                     return (
                         f"{prefix}{hesitation_bridge}No pressure to make it huge. If you think about work, health, or just how you want your days to feel, what would make 2027 feel good?",
                         False,
                     )
-                self.manifestation_data["pride_2027"] = user_msg or "peace, clarity, and freedom"
+                self.manifestation_data["pride_2027"] = (user_msg if not is_bare_confirmation else "") or "peace, clarity, and freedom"
                 return (
                     f"{prefix}Let's keep it simple: picture one calm morning in 2027 where life feels right. Where are you, and what are you doing?",
                     True,
@@ -814,6 +826,12 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
                 return f"No problem at all, let's leave that one aside. {CEREMONIAL_CLOSE_STATEMENT}", "skip"
             bridge_q = STAGE_BRIDGE_QUESTIONS.get(self.current_stage, "")
             return f"Totally fine, let's skip that one and keep going. {bridge_q}".strip(), "skip"
+
+        # Silence/empty utterance on Stages 2-6: gently re-prompt without paying for an LLM+TTS round trip.
+        if not user_msg_clean and 2 <= self.current_stage <= 6:
+            opts = STAGE_STAY_OPTIONS.get(self.current_stage)
+            stay_q = opts[self.stage_attempts.get(self.current_stage, 0) % len(opts)] if opts else STAGE_BRIDGE_QUESTIONS.get(self.current_stage, "")
+            return f"Take your time, no rush at all. {stay_q}".strip(), "ceremonial"
 
         if self.current_stage == 1:
             if not self.user_name and not user_msg_clean:
@@ -915,12 +933,22 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
         self,
         llm_result: Optional[Tuple[str, bool, Optional[str], Optional[str]]],
         src_name: str,
+        user_msg_clean: str = "",
     ) -> Tuple[str, str]:
         if llm_result and llm_result[0]:
             hero_response, adv, field, val = llm_result
             if field == "user_name" and val and val.upper() != "NONE":
                 self.user_name = val.strip().title()
                 self.manifestation_data["user_name"] = self.user_name
+            elif not self.user_name and user_msg_clean:
+                # LLM engaged with content but didn't flag a name — try a direct regex pass
+                # so sharing feelings/goals before a name doesn't lock the user on Stage 1.
+                fallback_name = self._extract_name(user_msg_clean)
+                if fallback_name:
+                    self.user_name = fallback_name
+                    self.manifestation_data["user_name"] = self.user_name
+            # Don't hard-block on the name: if the user engaged meaningfully (adv=True) or we have
+            # a name from either source, move on. Worst case we address them as "Friend" for now.
             if adv or self.user_name:
                 self.current_stage = 2
                 if "?" not in hero_response:
@@ -1097,7 +1125,7 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
             hero_response, source = handled
         elif self.current_stage == 1:
             llm_result, src_name = self._query_llm_sync(user_msg_clean, emotion_meta, prosody_meta)
-            hero_response, source = self._apply_stage1_llm_result(llm_result, src_name)
+            hero_response, source = self._apply_stage1_llm_result(llm_result, src_name, user_msg_clean)
         else:
             self.stage_attempts[self.current_stage] = self.stage_attempts.get(self.current_stage, 0) + 1
             llm_result, src_name = self._query_llm_sync(user_msg_clean, emotion_meta, prosody_meta)
@@ -1128,7 +1156,7 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
             llm_result, src_name = await self._query_llm_async(
                 user_msg_clean, emotion_meta, prosody_meta, http_session=http_session
             )
-            hero_response, source = self._apply_stage1_llm_result(llm_result, src_name)
+            hero_response, source = self._apply_stage1_llm_result(llm_result, src_name, user_msg_clean)
         else:
             self.stage_attempts[self.current_stage] = self.stage_attempts.get(self.current_stage, 0) + 1
             llm_result, src_name = await self._query_llm_async(
@@ -1157,6 +1185,10 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
             (r"\bcleared his\b", "cleared my"),
             (r"\bshe\b", "I"),
             (r"\bhe\b", "I"),
+            # Catch remaining standalone possessives the specific phrases above didn't cover
+            # (e.g. "built his first app", "passed her exam").
+            (r"\bhis\b", "my"),
+            (r"\bher\b", "my"),
         ]
         for pat, rep in replacements:
             s = re.sub(pat, rep, s, flags=re.IGNORECASE)
