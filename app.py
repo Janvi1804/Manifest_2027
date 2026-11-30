@@ -11,7 +11,6 @@ import re
 import sys
 import time
 import json
-import base64
 import asyncio
 import tempfile
 import webbrowser
@@ -436,14 +435,14 @@ async def _execute_chat_turn(
     )
     llm_ms = round((time.perf_counter() - t_llm) * 1000, 1)
 
-    t_tts = time.perf_counter()
+    # TTS is deliberately NOT synthesized here. Synthesizing it inline used to make
+    # every /api/chat and /api/voice-turn call pay llm_ms + tts_ms sequentially, which
+    # was the main cause of 9-13s turn latency. The frontend already knows how to fetch
+    # audio for a hero_response asynchronously via GET /api/tts (see playSpeech's
+    # directAudioUrl/audioBase64 fallback in MirrorChamber.tsx), so leaving audio_base64
+    # unset here lets the text response return as soon as the LLM is done, while audio
+    # loads in parallel instead of blocking it.
     emotion = turn_result.get("emotion", {})
-    voice_name = voice or DEFAULT_VOICE
-    rate_val = emotion.get("voice_rate", "+0%")
-    pitch_val = emotion.get("voice_pitch", "+0Hz")
-    audio_bytes = await synthesize_tts_bytes(turn_result["hero_response"], voice_name, rate_val, pitch_val)
-    tts_ms = round((time.perf_counter() - t_tts) * 1000, 1)
-    audio_b64 = base64.b64encode(audio_bytes).decode("ascii") if audio_bytes else None
 
     src = turn_result.get("source", "fallback")
     latency_ms = round((time.perf_counter() - t0) * 1000, 1)
@@ -456,9 +455,7 @@ async def _execute_chat_turn(
         "stage_name": turn_result["stage_name"],
         "source": src,
         "llm_ms": llm_ms,
-        "tts_ms": tts_ms,
         "latency_ms": latency_ms,
-        "audio_bytes": len(audio_bytes) if audio_bytes else 0,
     }))
 
     payload = {
@@ -466,7 +463,7 @@ async def _execute_chat_turn(
         "session_id": sess_id,
         "source": src,
         "hero_response": turn_result["hero_response"],
-        "audio_base64": audio_b64,
+        "audio_base64": None,
         "current_stage": turn_result["current_stage"],
         "stage_name": turn_result["stage_name"],
         "is_finished": turn_result["is_finished"],
