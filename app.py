@@ -9,6 +9,7 @@ Serves the Manifest 2027 Mirror Chamber UI with:
 import os
 import re
 import sys
+import io
 import time
 import json
 import asyncio
@@ -69,6 +70,87 @@ def _report_error(error_type: str, exc: Exception, extra: Optional[Dict[str, Any
 _HTTP_SESSION: Optional[aiohttp.ClientSession] = None
 _HTTP_SESSION_LOOP: Optional[asyncio.AbstractEventLoop] = None
 _LIFESPAN_ACTIVE = False
+_KOKORO_INSTANCE = None
+_KOKORO_LOCK: Optional[asyncio.Lock] = None
+_KOKORO_DISABLED = False
+
+_KOKORO_MODEL_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.int8.onnx"
+_KOKORO_VOICES_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin"
+
+
+async def _download_file(url: str, dest_path: str) -> None:
+    tmp_path = f"{dest_path}.part"
+    session = await _get_http_session()
+    owns_session = session is None
+    if owns_session:
+        session = aiohttp.ClientSession()
+    try:
+        async with session.get(url, timeout=aiohttp.ClientTimeout(total=45.0, connect=8.0), allow_redirects=True) as resp:
+            if resp.status != 200:
+                raise RuntimeError(f"Download failed HTTP {resp.status} for {url}")
+            with open(tmp_path, "wb") as f:
+                async for chunk in resp.content.iter_chunked(65536):
+                    if chunk:
+                        f.write(chunk)
+        os.replace(tmp_path, dest_path)
+    finally:
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+        if owns_session:
+            await session.close()
+
+
+async def _get_kokoro_instance():
+    """Lazy-load kokoro-onnx INT8 model in /tmp (no PyTorch, fits Vercel) with safe fallback."""
+    global _KOKORO_INSTANCE, _KOKORO_LOCK, _KOKORO_DISABLED
+    if _KOKORO_INSTANCE is not None:
+        return _KOKORO_INSTANCE
+    if _KOKORO_DISABLED:
+        return None
+    if _KOKORO_LOCK is None:
+        _KOKORO_LOCK = asyncio.Lock()
+    async with _KOKORO_LOCK:
+        if _KOKORO_INSTANCE is not None:
+            return _KOKORO_INSTANCE
+        if _KOKORO_DISABLED:
+            return None
+        try:
+            from kokoro_onnx import Kokoro
+            cache_dir = os.path.join(tempfile.gettempdir(), "kokoro_onnx")
+            os.makedirs(cache_dir, exist_ok=True)
+            model_path = os.path.join(cache_dir, "kokoro-v1.0.int8.onnx")
+            voices_path = os.path.join(cache_dir, "voices-v1.0.bin")
+            if not os.path.exists(model_path):
+                await _download_file(_KOKORO_MODEL_URL, model_path)
+            if not os.path.exists(voices_path):
+                await _download_file(_KOKORO_VOICES_URL, voices_path)
+            _KOKORO_INSTANCE = await asyncio.to_thread(Kokoro, model_path, voices_path)
+            return _KOKORO_INSTANCE
+        except Exception as e:
+            print(f"[Kokoro-ONNX Init Fallback] {e}")
+            _KOKORO_DISABLED = True
+            return None
+
+
+async def _synthesize_kokoro_onnx_wav(text: str, voice_name: str, rate_val: str) -> Optional[bytes]:
+    """Generate WAV bytes via local kokoro-onnx in a worker thread."""
+    kokoro = await _get_kokoro_instance()
+    if kokoro is None:
+        return None
+    import soundfile as sf
+    k_voice = _map_to_kokoro_voice(voice_name)
+    k_speed = _rate_to_kokoro_speed(rate_val)
+
+    def _run():
+        samples, sample_rate = kokoro.create(text.strip(), voice=k_voice, speed=k_speed, lang="en-us")
+        buf = io.BytesIO()
+        sf.write(buf, samples, sample_rate, format="WAV")
+        return buf.getvalue()
+
+    return await asyncio.to_thread(_run)
 
 
 async def _prewarm_tts_cache():
@@ -697,14 +779,15 @@ async def generate_tts(
     voice_name = voice or DEFAULT_VOICE
     rate_val = rate or "+0%"
     pitch_val = pitch or "+0Hz"
-    provider_tag = "kokoro" if KOKORO_API_URL else "edge"
+    provider_tag = "kokoro" if KOKORO_API_URL else "kokoro-onnx"
     
     cache_key = f"{provider_tag}_{voice_name}_{rate_val}_{pitch_val}_{text.strip()}"
     if cache_key in TTS_CACHE:
         cached_bytes = TTS_CACHE[cache_key]
+        cached_mime = "audio/wav" if cached_bytes[:4] == b"RIFF" else "audio/mpeg"
         return Response(
             content=cached_bytes,
-            media_type="audio/mpeg",
+            media_type=cached_mime,
             headers={
                 "Content-Length": str(len(cached_bytes)),
                 "Accept-Ranges": "bytes",
@@ -713,6 +796,29 @@ async def generate_tts(
                 "X-TTS-Provider": provider_tag,
             }
         )
+
+    if not KOKORO_API_URL and not _KOKORO_DISABLED:
+        try:
+            wav_bytes = await asyncio.wait_for(
+                _synthesize_kokoro_onnx_wav(text, voice_name, rate_val),
+                timeout=8.0,
+            )
+            if wav_bytes:
+                if len(TTS_CACHE) < 200:
+                    TTS_CACHE[cache_key] = wav_bytes
+                return Response(
+                    content=wav_bytes,
+                    media_type="audio/wav",
+                    headers={
+                        "Content-Length": str(len(wav_bytes)),
+                        "Accept-Ranges": "bytes",
+                        "Cache-Control": "no-cache",
+                        "X-TTS-Cache": "MISS",
+                        "X-TTS-Provider": "kokoro-onnx",
+                    },
+                )
+        except Exception as ke:
+            print(f"[Kokoro-ONNX Synthesis Fallback] {ke}")
     
     async def _stream_and_cache():
         """Try Kokoro TTS HTTP stream first when configured, falling back to Edge-TTS."""
