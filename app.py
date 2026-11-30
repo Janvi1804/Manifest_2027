@@ -18,6 +18,7 @@ import webbrowser
 from collections import deque
 from typing import Optional, Dict, Any, List
 
+from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, StreamingResponse, Response
@@ -27,10 +28,56 @@ import edge_tts
 import aiohttp
 
 from brain import HeroBrain
-from config import DEFAULT_VOICE, HINDI_VOICE, FEMALE_VOICE, USE_VPS_CLAUDE, GROQ_API_KEY, GROQ_WHISPER_MODEL, MIRO_ACCESS_TOKEN
+from config import DEFAULT_VOICE, HINDI_VOICE, FEMALE_VOICE, CEREMONIAL_CLOSE_STATEMENT, USE_VPS_CLAUDE, GROQ_API_KEY, GROQ_WHISPER_MODEL, MIRO_ACCESS_TOKEN
 from miro_service import create_miro_manifestation_board
 
-app = FastAPI(title="Manifest 2027 Voice Agent")
+_HTTP_SESSION: Optional[aiohttp.ClientSession] = None
+_HTTP_SESSION_LOOP: Optional[asyncio.AbstractEventLoop] = None
+_LIFESPAN_ACTIVE = False
+
+
+async def _prewarm_tts_cache():
+    """Pre-warm common Stage 1 & Stage 7 TTS phrases in background without blocking startup."""
+    phrases = [
+        (
+            "Hey, welcome! Let's take a few easy minutes to dream a little about your 2027 — no pressure at all. Before we start, what name should I call you?",
+            "-3%",
+            "+0Hz",
+        ),
+        (CEREMONIAL_CLOSE_STATEMENT, "-3%", "+0Hz"),
+    ]
+    for text, rate_val, pitch_val in phrases:
+        try:
+            await synthesize_tts_bytes(text, DEFAULT_VOICE, rate_val, pitch_val)
+        except Exception:
+            pass
+
+
+@asynccontextmanager
+async def _app_lifespan(_app: FastAPI):
+    global _HTTP_SESSION, _HTTP_SESSION_LOOP, _LIFESPAN_ACTIVE
+    _LIFESPAN_ACTIVE = True
+    loop = asyncio.get_running_loop()
+    connector = aiohttp.TCPConnector(limit=30, ttl_dns_cache=300)
+    _HTTP_SESSION = aiohttp.ClientSession(connector=connector)
+    _HTTP_SESSION_LOOP = loop
+    prewarm_task = asyncio.create_task(_prewarm_tts_cache())
+    try:
+        yield
+    finally:
+        prewarm_task.cancel()
+        try:
+            await prewarm_task
+        except asyncio.CancelledError:
+            pass
+        _LIFESPAN_ACTIVE = False
+        if _HTTP_SESSION is not None and not _HTTP_SESSION.closed:
+            await _HTTP_SESSION.close()
+        _HTTP_SESSION = None
+        _HTTP_SESSION_LOOP = None
+
+
+app = FastAPI(title="Manifest 2027 Voice Agent", lifespan=_app_lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -46,7 +93,7 @@ app.add_middleware(
 APP_START_TIME = time.time()
 APP_METRICS: Dict[str, Any] = {
     "total_turns": 0,
-    "source_counts": {"ceremonial": 0, "claude": 0, "groq": 0, "fallback": 0},
+    "source_counts": {"ceremonial": 0, "gemini": 0, "claude": 0, "groq": 0, "fallback": 0},
     "tts_errors": 0,
     "total_latency_ms": 0.0,
     "recent_errors": deque(maxlen=10),
@@ -70,6 +117,16 @@ if not os.path.exists(STATIC_DIR):
 
 SESSION_STORE: Dict[str, HeroBrain] = {}
 TTS_CACHE: Dict[str, bytes] = {}
+
+
+async def _get_http_session() -> Optional[aiohttp.ClientSession]:
+    """Return the lifespan-managed persistent aiohttp ClientSession when running in ASGI lifespan."""
+    if not _LIFESPAN_ACTIVE:
+        return None
+    loop = asyncio.get_running_loop()
+    if _HTTP_SESSION is not None and not _HTTP_SESSION.closed and _HTTP_SESSION_LOOP is loop:
+        return _HTTP_SESSION
+    return None
 
 class ChatRequest(BaseModel):
     user_message: str = ""
@@ -220,7 +277,7 @@ def _clean_whisper_response(data: Dict[str, Any]) -> str:
 
 
 async def _transcribe_whisper_bytes(audio_bytes: bytes, content_type: str = "audio/webm") -> str:
-    """Transcribe raw audio bytes via Groq whisper-large-v3-turbo with hallucination filtering."""
+    """Transcribe raw audio bytes via Groq whisper-large-v3-turbo with persistent keep-alive pooling."""
     if not GROQ_API_KEY or not audio_bytes or len(audio_bytes) < 800:
         return ""
     ext = "mp4" if "mp4" in content_type else ("ogg" if "ogg" in content_type else "webm")
@@ -232,18 +289,25 @@ async def _transcribe_whisper_bytes(audio_bytes: bytes, content_type: str = "aud
     form.add_field("response_format", "verbose_json")
     form.add_field("prompt", "Manifest 2027, Janvi, calm, sunlit, confident, set boundaries, stayed calm.")
 
-    async with aiohttp.ClientSession() as session:
+    session = await _get_http_session()
+    owns_session = session is None
+    if owns_session:
+        session = aiohttp.ClientSession()
+    try:
         async with session.post(
             "https://api.groq.com/openai/v1/audio/transcriptions",
             headers={"Authorization": f"Bearer {GROQ_API_KEY}"},
             data=form,
-            timeout=aiohttp.ClientTimeout(total=10.0)
+            timeout=aiohttp.ClientTimeout(total=6.0)
         ) as resp:
             if resp.status != 200:
                 err_txt = await resp.text()
                 raise RuntimeError(f"Groq Whisper HTTP {resp.status}: {err_txt[:150]}")
             data = await resp.json()
             return _clean_whisper_response(data)
+    finally:
+        if owns_session:
+            await session.close()
 
 
 @app.post("/api/stt")
@@ -265,15 +329,15 @@ async def transcribe_whisper(request: Request):
         return JSONResponse({"success": False, "error": str(e)}, status_code=500)
 
 def _naturalize_prosody(rate_val: str, pitch_val: str) -> tuple[str, str]:
-    """Keep Edge-TTS rate & pitch natural and lively so Hero sounds like a warm friend."""
+    """Keep Edge-TTS rate & pitch expressive yet natural so Hero sounds like a warm friend."""
     try:
-        r = int(str(rate_val).replace("%", "").replace("+", ""))
-        r = max(-2, min(6, r))
+        r = int(round(float(str(rate_val).replace("%", "").replace("+", "").strip())))
+        r = max(-6, min(6, r))
         rate_clean = f"{r:+d}%"
     except Exception:
         rate_clean = "+0%"
     try:
-        p = int(str(pitch_val).lower().replace("hz", "").replace("+", ""))
+        p = int(round(float(str(pitch_val).lower().replace("hz", "").replace("+", "").strip())))
         p = max(-2, min(2, p))
         pitch_clean = f"{p:+d}Hz"
     except Exception:
@@ -340,6 +404,19 @@ async def _execute_chat_turn(
         SESSION_STORE[sess_id] = brain
     elif sess_id not in SESSION_STORE:
         brain = HeroBrain(context=context or {})
+        # Stateless fallback restore (e.g. serverless cold-start) if client passes backup state
+        if context and isinstance(context.get("manifestation_board"), dict):
+            for k, v in context["manifestation_board"].items():
+                if k in brain.manifestation_data and v:
+                    brain.manifestation_data[k] = v
+            if brain.manifestation_data.get("user_name") and not brain.user_name:
+                brain.user_name = str(brain.manifestation_data["user_name"]).strip()
+        if context and isinstance(context.get("recent_history"), list):
+            brain.history = [
+                {"speaker": str(t.get("speaker", "user")), "text": str(t.get("text", ""))}
+                for t in context["recent_history"][-8:]
+                if isinstance(t, dict) and t.get("text")
+            ]
         SESSION_STORE[sess_id] = brain
     else:
         brain = SESSION_STORE[sess_id]
@@ -348,18 +425,23 @@ async def _execute_chat_turn(
 
     brain.current_stage = current_stage
 
-    turn_result = await asyncio.to_thread(
-        brain.process_turn,
+    t_llm = time.perf_counter()
+    http_session = await _get_http_session()
+    turn_result = await brain.process_turn_async(
         user_message=safe_user_message,
         was_interrupted=was_interrupted,
-        audio_duration_sec=audio_duration_sec or 0.0
+        audio_duration_sec=audio_duration_sec or 0.0,
+        http_session=http_session,
     )
+    llm_ms = round((time.perf_counter() - t_llm) * 1000, 1)
 
+    t_tts = time.perf_counter()
     emotion = turn_result.get("emotion", {})
     voice_name = voice or DEFAULT_VOICE
     rate_val = emotion.get("voice_rate", "+0%")
     pitch_val = emotion.get("voice_pitch", "+0Hz")
     audio_bytes = await synthesize_tts_bytes(turn_result["hero_response"], voice_name, rate_val, pitch_val)
+    tts_ms = round((time.perf_counter() - t_tts) * 1000, 1)
     audio_b64 = base64.b64encode(audio_bytes).decode("ascii") if audio_bytes else None
 
     src = turn_result.get("source", "fallback")
@@ -372,6 +454,8 @@ async def _execute_chat_turn(
         "stage": turn_result["current_stage"],
         "stage_name": turn_result["stage_name"],
         "source": src,
+        "llm_ms": llm_ms,
+        "tts_ms": tts_ms,
         "latency_ms": latency_ms,
         "audio_bytes": len(audio_bytes) if audio_bytes else 0,
     }))

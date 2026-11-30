@@ -44,11 +44,11 @@ VPS_CLAUDE_TOKEN = os.getenv("VPS_CLAUDE_TOKEN", "52966656f00195e84edae3746a8082
 # Groq Whisper STT & Fast LLM Configuration (Set GROQ_API_KEY in .env or Vercel env vars)
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GROQ_WHISPER_MODEL = os.getenv("GROQ_WHISPER_MODEL", "whisper-large-v3-turbo")
-GROQ_LLM_MODEL = os.getenv("GROQ_LLM_MODEL", "qwen/qwen3.8-27b")
+GROQ_LLM_MODEL = os.getenv("GROQ_LLM_MODEL", "llama-3.3-70b-versatile")
 
 # Gemini Flash Brain Configuration (Set GEMINI_API_KEY in .env or Vercel env vars)
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
 # Miro REST API v2 Configuration (Set MIRO_ACCESS_TOKEN in .env or Vercel env vars)
 MIRO_ACCESS_TOKEN = os.getenv("MIRO_ACCESS_TOKEN", "").strip()

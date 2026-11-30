@@ -233,10 +233,20 @@ export default function MirrorChamber() {
   const idleCheckinSentRef = useRef(false);
 
   const dialogueContainerRef = useRef<HTMLDivElement | null>(null);
+  const boardDataRef = useRef<ManifestationBoardData>(boardData);
+  const messagesRef = useRef<ChatMessage[]>(messages);
 
   useEffect(() => {
     contextRef.current = context;
   }, [context]);
+
+  useEffect(() => {
+    boardDataRef.current = boardData;
+  }, [boardData]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   useEffect(() => {
     if (dialogueContainerRef.current) {
@@ -393,6 +403,7 @@ export default function MirrorChamber() {
   }, [preloadStage1Greeting, stopAudio, stopWhisperStream]);
 
   // Forward declarations via refs so mutual recursion between STT, playSpeech, sendTurn stays clean
+  const initSpeechRecognitionRef = useRef<() => void>(() => {});
   const startRecognitionSafeRef = useRef<() => void>(() => {});
   const startWhisperListeningRef = useRef<() => Promise<void>>(async () => {});
   const playSpeechRef = useRef<
@@ -569,7 +580,14 @@ export default function MirrorChamber() {
             was_interrupted: wasInterrupted,
             current_stage: currentStageRef.current,
             voice: selectedVoiceRef.current,
-            context: contextRef.current,
+            context: {
+              ...contextRef.current,
+              manifestation_board: boardDataRef.current,
+              recent_history: messagesRef.current.slice(-8).map((m) => ({
+                speaker: m.speaker,
+                text: m.text,
+              })),
+            },
             audio_duration_sec: durationSec,
           }),
         });
@@ -791,7 +809,7 @@ export default function MirrorChamber() {
           sendTurn(textToSend, false, durationSec);
           utteranceStartTimeRef.current = Date.now();
         }
-      }, 1850);
+      }, 1000);
     };
 
     rec.onresult = (event: SpeechRecognitionEventLike) => {
@@ -855,7 +873,7 @@ export default function MirrorChamber() {
             sendTurn(textToSend, false, durationSec);
             utteranceStartTimeRef.current = Date.now();
           }
-        }, 3200);
+        }, 1500);
       }
     };
 
@@ -892,7 +910,7 @@ export default function MirrorChamber() {
             !isCeremonyFinishedRef.current
           ) {
             recognitionRef.current = null;
-            initSpeechRecognition();
+            initSpeechRecognitionRef.current();
             startRecognitionSafeRef.current();
           }
         }, 250);
@@ -978,7 +996,7 @@ export default function MirrorChamber() {
           !isTurnInFlightRef.current &&
           !isCeremonyFinishedRef.current
         ) {
-          startWhisperListening();
+          startWhisperListeningRef.current();
         }
         return;
       }
@@ -1022,7 +1040,7 @@ export default function MirrorChamber() {
 
       if (rms > 0.02) {
         if (!speechCandidateStart) speechCandidateStart = Date.now();
-        if (!vadHasSpeechRef.current && Date.now() - speechCandidateStart >= 250) {
+        if (!vadHasSpeechRef.current && Date.now() - speechCandidateStart >= 150) {
           vadHasSpeechRef.current = true;
           idleCheckinSentRef.current = false;
           clearIdleCheckinTimer();
@@ -1044,7 +1062,7 @@ export default function MirrorChamber() {
             ) {
               mediaRecorderRef.current.stop();
             }
-          }, 1400);
+          }, 900);
         }
       }
       vadRafIdRef.current = requestAnimationFrame(monitorVolume);
@@ -1100,8 +1118,8 @@ export default function MirrorChamber() {
             !isRecognitionStartingRef.current
           ) {
             recognitionRef.current = null;
-            initSpeechRecognition();
-            startRecognitionSafe();
+            initSpeechRecognitionRef.current();
+            startRecognitionSafeRef.current();
           }
         }, 300);
       }
@@ -1238,10 +1256,11 @@ export default function MirrorChamber() {
   );
 
   useEffect(() => {
+    initSpeechRecognitionRef.current = initSpeechRecognition;
     startRecognitionSafeRef.current = startRecognitionSafe;
     startWhisperListeningRef.current = startWhisperListening;
     playSpeechRef.current = playSpeech;
-  }, [playSpeech, startRecognitionSafe, startWhisperListening]);
+  }, [initSpeechRecognition, playSpeech, startRecognitionSafe, startWhisperListening]);
 
   const unlockSharedAudio = () => {
     if (!sharedAudioElRef.current) {

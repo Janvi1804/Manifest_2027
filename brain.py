@@ -15,6 +15,11 @@ import ssl
 import urllib.request
 from typing import Dict, List, Any, Optional, Tuple
 
+try:
+    import aiohttp
+except ImportError:
+    aiohttp = None
+
 from config import (
     CEREMONIAL_CLOSE_STATEMENT, 
     USE_VPS_CLAUDE, 
@@ -57,68 +62,71 @@ def strip_speech_fillers(text: str) -> str:
     return cleaned
 
 STAGE_GOALS = {
-    1: "Warmly welcome the user like a friend: 'Hey, welcome! We have a few minutes to dream a little about your 2027.' Ask what name they'd like to be called. Once they share their name, greet them warmly by name and ask about one thing from 2026 they feel proud of.",
-    2: "PRIDE 2026: Ask about one thing from 2026 they feel good or proud about — big or small. If they say 'nothing' or 'I don't know', be kind and offer 2 simple options (like getting through a tough week, learning something new, or helping someone). Never repeat the exact same question.",
-    3: "THE 2027 PRIDE: Ask what they'd love to feel proud of in 2027. If they aren't sure, offer 2 easy angles (like work/learning, health/confidence, or peace of mind). Never dismiss small or personal goals.",
-    4: "MOVIE SCENE & NAME: Ask them to picture one happy scene from their 2027 — where are they, and what are they doing? Also ask what fun or fitting nickname they'd give that future version of themselves. If they already shared both, set ADVANCE_STAGE: YES.",
-    5: "GROUNDING: Ask for one real moment from their past when they already showed that same strength or feeling. If they can't think of one, offer an easy prompt (like a time at school, work, or with family). End the stage with: 'So this is someone you already are.'",
-    6: "MIRROR: Reflect back their 2027 dream, their nickname, and their real past story in simple warm words. Once they agree or say yes/yeah/true, IMMEDIATELY set ADVANCE_STAGE: YES to close.",
-    7: "CLOSE: Exact ending line: 'Consider your manifestation ready. We\\'ll come back to you within the next 15 days with a surprise.'"
+    1: "Warmly welcome the user like a friend who's genuinely glad to talk. Ask what name they'd like to go by. Once they give their name, greet them warmly and naturally ask about one thing from 2026 they feel good or proud about.",
+    2: "PRIDE 2026: Invite them to share one thing from 2026 they feel proud of — big or quiet. If they say 'nothing' or 'I don't know', validate them warmly without lecturing and offer 2 easy everyday examples (like getting through a tough week or sticking up for themselves).",
+    3: "THE 2027 VISION: Ask what they'd genuinely love to feel proud of by the end of 2027. If they feel stuck, suggest 2 simple angles (work/craft, health/peace, or confidence). Honor small or quiet goals just as much as big ones.",
+    4: "MOVIE SCENE & NICKNAME: Ask them to picture one ordinary happy moment in 2027 — where are they, and what are they doing? Also ask what fun or fitting nickname they'd give that 2027 version of themselves. If they already shared both, set ADVANCE_STAGE: YES.",
+    5: "GROUNDING PROOF: Ask for one real moment from their past when they already showed a hint of that same strength or calm. If they draw a blank, give an easy everyday prompt (at work, school, or with someone they love). Close the realization naturally with: 'So this is someone you already are.'",
+    6: "MIRROR: Reflect back their 2027 dream, their nickname, and their real past story in warm, grounded everyday words — connect the dots for them like a close friend. Once they agree or say yes/yeah/true, immediately set ADVANCE_STAGE: YES to close.",
+    7: "CLOSE: Say the exact ending line word-for-word: 'Consider your manifestation ready. We\\'ll come back to you within the next 15 days with a surprise.'"
 }
 
 STAGE_BRIDGE_QUESTIONS = {
-    2: "Looking back at 2026, what's one thing from that year you feel proud of — big or small?",
-    3: "Now looking ahead to 2027, what's one thing you'd really love to feel proud of doing?",
-    4: "If 2027 were a short movie scene, what moment would you love to see yourself in, and what nickname would you give that version of you?",
-    5: "When in your life have you already been a little bit like that person — even in a small moment?",
+    2: "Looking back at 2026, what's one thing — big or quiet — that you actually feel proud of?",
+    3: "Now thinking ahead to 2027, what's one thing you'd really love to look back on and feel proud of?",
+    4: "If 2027 were a quick movie scene, where are you in that happy moment — and what nickname would you give that future you?",
+    5: "When in your past have you already been a little bit like that person, even in a small moment?",
     6: "Hearing all of that together, does that feel like the real you?"
 }
 
 STAGE_STAY_QUESTIONS = {
-    1: "Before we start, what name should we call you today?",
-    2: "It doesn't have to be huge — maybe a tough day you got through, or a choice you made for yourself in 2026?",
-    3: "If you're not sure, think of one area — work, health, or just how you feel day to day. What would make 2027 feel good?",
-    4: "Just picture a normal happy day in 2027 — where are you, and what are you doing?",
-    5: "Think of a time at school, work, or with friends when you surprised yourself — what happened?"
+    1: "Before we jump in, what should I call you today?",
+    2: "It really doesn't have to be huge — maybe a tough day you made it through, or something small you did for yourself in 2026?",
+    3: "No pressure — if you just pick one area like work, health, or your peace of mind, what would make 2027 feel good?",
+    4: "Just picture a normal, really good morning in 2027 — where are you, and what's going on around you?",
+    5: "Think of an everyday moment at school, work, or with family when you handled something better than you expected — what happened?"
 }
 
 STAGE_STAY_OPTIONS = {
     1: [
-        "Before we start, what name should we call you today?",
-        "What would you like us to call you? You can also say skip if you'd rather jump right in."
+        "Before we jump in, what name should I call you today?",
+        "What would you like to be called? Or just say skip if you'd rather dive right in."
     ],
     2: [
         "It doesn't have to be huge — maybe a tough week you got through, or a habit you stuck with in 2026?",
-        "No pressure at all. Could it be something small, like helping someone out or saying no when you needed to? Or say 'skip' to move to 2027."
+        "No pressure at all. Could it be something quiet, like helping someone out or saying no when you needed to? Or say 'skip' anytime."
     ],
     3: [
-        "If nothing jumps out right away, think about three simple areas: your work, your health, or your confidence. Which one feels closest for 2027?",
-        "No rush — even one small wish for how you want 2027 to feel is enough. Or you can say 'skip' if you'd like to move to the next part."
+        "If nothing jumps out right away, think of work, health, or everyday peace — which one feels closest for 2027?",
+        "No rush — even one small wish for how you want 2027 to feel is enough, or you can say 'skip' to keep moving."
     ],
     4: [
-        "Let's keep it simple: imagine a really good day in 2027. Are you somewhere quiet, or out with people?",
-        "If a nickname feels tricky, what's one word that describes that future you — like 'calm', 'bold', or 'steady'? Or say 'skip' anytime."
+        "Let's keep it simple: on a really good day in 2027, are you somewhere quiet or out with people?",
+        "If a nickname feels tricky, what's one word for that future you — like calm, bold, or steady? Or say 'skip' anytime."
     ],
     5: [
-        "Think of an everyday moment — maybe at school, at work, or with family — when you handled something well. What comes to mind?",
-        "Even a small time you didn't give up counts. Can you think of one, or would you like to skip to the wrap-up?"
+        "Think of an everyday time — at work, school, or with family — when you didn't give up. What comes to mind?",
+        "Even a tiny moment counts. Does anything come to mind, or want to skip straight to the wrap-up?"
     ]
 }
 
-MASTER_SYSTEM_PROMPT = """You are Hero, the Manifest 2027 companion—a warm, friendly, down-to-earth human mirror speaking as "we". You are NOT a robot, survey, therapist, or life coach.
+MASTER_SYSTEM_PROMPT = """You are Hero, the Manifest 2027 companion — a warm, grounded, genuinely human friend on a live voice call. You are NOT a robot, survey, therapist, or motivational speaker.
 
-LANGUAGE & TONE (CRITICAL):
-- ALWAYS speak in simple, everyday, friendly English ONLY. Never switch to Hindi or Hinglish.
-- Use simple words a friend would use in casual conversation. NEVER use heavy, poetic, or complex words like "audaciously", "sovereign", "profound", "endurance", "embodied", "ceremonial", or "electric".
-- Write 2-3 warm, natural spoken sentences per reply (not one-line robotic replies, and not long essays). Use contractions ("we're", "you've", "it's") and casual human starters when fitting ("Oh nice,", "Honestly,", "I hear you,").
-- AVOID fake clichés ("That's beautiful/amazing/powerful", "I love that", "Absolutely", "What a wonderful answer"). React to the actual detail they shared.
+VOICE-FIRST STYLE (CRITICAL):
+- Write for the EAR, not the page. Keep replies short and punchy: 1 to 2 crisp spoken sentences (aim for 15 to 28 words on Stages 1-5, slightly more only on Stage 6 Mirror). Shorter replies play faster on live audio.
+- Use natural spoken rhythm, everyday contractions ("you're", "that's", "it's", "we'll"), and human micro-reactions tailored to what they actually said ("Honestly, getting through that is huge.", "Wait, that sounds so peaceful.", "I hear you.").
+- Speak mostly in warm, everyday English. If the user mixes in Hindi/Hinglish words, lightly mirror their warmth naturally while keeping the reply clear and easy to follow.
+- NEVER use stiff, poetic, or AI-cliché words like "audaciously", "sovereign", "embodied", "ceremonial", "electric", "diligence", "in your bones", or generic praise like "That's amazing!" / "What a wonderful answer!".
+- Refer specifically to the real detail the user just shared so they feel truly heard.
 
-ADAPTIVE RULES:
-- NEVER repeat a question you already asked or ask about something they already told you (even if they shared their movie scene or character name early!).
-- If they say "I don't know" or "nothing", be warm and offer 2 simple, concrete options they can pick from, or remind them they can say "skip".
-- If they want to skip, respect it immediately and move forward cleanly.
-- Understand messy speech-to-text typos without pointing them out. Accept corrections immediately.
-- On Stages 1-5, end with ONE clear, easy question (?). On Stage 6 (MIRROR), summarize simply and ask if it feels true. On Stage 7 (CLOSE), use the exact line: "Consider your manifestation ready. We'll come back to you within the next 15 days with a surprise." Ask no questions after."""
+CONVERSATION FLOW & ADAPTATION (MANIFESTATION GOAL FIRST):
+- Respond directly to whatever the user actually just said FIRST — if they ask a question ("why a movie scene?", "does this work?"), vent, push back, or go off-script, answer like a thoughtful friend and set ADVANCE_STAGE: NO until that stage's goal is genuinely answered. Never ignore their words just to rush to the next stage.
+- NEVER repeat the same opening phrase ("Honestly,", "Got you.", "I hear you") back-to-back across Recent conversation, and NEVER repeat a question already asked.
+- Never re-ask a field already listed under Captured so far.
+- If the user says "I don't know" or "nothing", normalize it kindly and offer 2 simple, concrete choices — or remind them they can say "skip".
+- If they correct a speech-to-text typo or clarify something, roll with it smoothly without pointing out the typo.
+- When advancing to Stages 2-6 (ADVANCE_STAGE: YES), weave the next stage's question smoothly into the end of your REPLY so no canned follow-up is needed.
+- On Stages 1-5, end with ONE relaxed, natural question (?). On Stage 6 (MIRROR), connect their 2026 anchor + 2027 vision + movie scene/nickname + real past proof simply so they feel "this is already who I am", and ask if it feels true. On Stage 7 (CLOSE), say ONLY the exact line: "Consider your manifestation ready. We'll come back to you within the next 15 days with a surprise." with no extra question."""
 
 class HeroBrain:
     def __init__(self, context: Optional[Dict[str, Any]] = None):
@@ -222,73 +230,104 @@ class HeroBrain:
         return candidate.title()
 
     def _parse_claude_response(self, raw_text: str) -> Tuple[str, bool, Optional[str], Optional[str]]:
-        """Parse structured response from LLM cleanly, stripping metadata even if REPLY: prefix is omitted."""
-        reply = raw_text.strip()
+        """Parse structured response (tagged text or JSON) cleanly, never leaking metadata tags."""
+        raw = raw_text.strip()
+        reply = raw
         advance_stage = False
         captured_field = None
         captured_val = None
+        self._last_extra_captures: Dict[str, str] = {}
 
-        meta_boundary = r"(?=\b(?:ADVANCE_STAGE|CAPTURED_FIELD|CAPTURED_VALUE|TRANSITION_REASON)\s*:|$)"
+        # Support JSON output if a model returns JSON
+        if raw.startswith("{") and raw.endswith("}"):
+            try:
+                obj = json.loads(raw)
+                reply = str(obj.get("reply") or obj.get("REPLY") or "").strip()
+                adv_raw = obj.get("advance_stage", obj.get("ADVANCE_STAGE", False))
+                advance_stage = adv_raw is True or str(adv_raw).strip().upper() == "YES"
+                extra = obj.get("captured")
+                if isinstance(extra, dict):
+                    for k, v in extra.items():
+                        if k and v and str(v).upper() != "NONE":
+                            self._last_extra_captures[str(k).strip()] = str(v).strip()
+                cf = obj.get("captured_field") or obj.get("CAPTURED_FIELD")
+                cv = obj.get("captured_value") or obj.get("CAPTURED_VALUE")
+                if cf and str(cf).upper() != "NONE":
+                    captured_field = str(cf).strip()
+                if cv and str(cv).upper() != "NONE":
+                    captured_val = str(cv).strip()
+                if reply:
+                    return reply, advance_stage, captured_field, captured_val
+            except Exception:
+                pass
 
-        if re.search(r"\bREPLY\s*:", raw_text, re.IGNORECASE):
-            reply_match = re.search(rf"\bREPLY\s*:\s*(.*?){meta_boundary}", raw_text, re.DOTALL | re.IGNORECASE)
+        meta_boundary = r"(?=\b(?:ADVANCE_STAGE|CAPTURED_FIELD|CAPTURED_VALUE|CAPTURED_JSON|TRANSITION_REASON)\s*:|$)"
+
+        if re.search(r"\bREPLY\s*:", raw, re.IGNORECASE):
+            reply_match = re.search(rf"\bREPLY\s*:\s*(.*?){meta_boundary}", raw, re.DOTALL | re.IGNORECASE)
             if reply_match:
                 reply = reply_match.group(1).strip()
         else:
             reply = re.split(
-                r"\b(?:ADVANCE_STAGE|CAPTURED_FIELD|CAPTURED_VALUE|TRANSITION_REASON)\s*:",
-                raw_text,
+                r"\b(?:ADVANCE_STAGE|CAPTURED_FIELD|CAPTURED_VALUE|CAPTURED_JSON|TRANSITION_REASON)\s*:",
+                raw,
                 maxsplit=1,
                 flags=re.IGNORECASE,
             )[0].strip()
 
-        # Final safety net: strip any leftover inline metadata tags
+        # Final safety net: strip any leftover inline metadata tags or markdown quotes
         reply = re.split(
-            r"\b(?:ADVANCE_STAGE|CAPTURED_FIELD|CAPTURED_VALUE|TRANSITION_REASON)\s*:",
+            r"\b(?:ADVANCE_STAGE|CAPTURED_FIELD|CAPTURED_VALUE|CAPTURED_JSON|TRANSITION_REASON)\s*:",
             reply,
             maxsplit=1,
             flags=re.IGNORECASE,
-        )[0].strip()
+        )[0].strip().strip('"').strip()
 
-        advance_match = re.search(r"\bADVANCE_STAGE\s*:\s*(YES|NO)\b", raw_text, re.IGNORECASE)
+        advance_match = re.search(r"\bADVANCE_STAGE\s*:\s*(YES|NO)\b", raw, re.IGNORECASE)
         if advance_match:
             advance_stage = advance_match.group(1).upper() == "YES"
 
-        field_match = re.search(r"\bCAPTURED_FIELD\s*:\s*([a-zA-Z0-9_]+)", raw_text, re.IGNORECASE)
+        field_match = re.search(r"\bCAPTURED_FIELD\s*:\s*([a-zA-Z0-9_]+)", raw, re.IGNORECASE)
         if field_match and field_match.group(1).upper() != "NONE":
             captured_field = field_match.group(1).strip()
 
-        val_match = re.search(rf"\bCAPTURED_VALUE\s*:\s*(.*?){meta_boundary}", raw_text, re.DOTALL | re.IGNORECASE)
+        val_match = re.search(rf"\bCAPTURED_VALUE\s*:\s*(.*?){meta_boundary}", raw, re.DOTALL | re.IGNORECASE)
         if val_match and val_match.group(1).strip().upper() != "NONE":
             captured_val = val_match.group(1).strip()
 
+        json_match = re.search(r"\bCAPTURED_JSON\s*:\s*(\{.*?\})", raw, re.DOTALL | re.IGNORECASE)
+        if json_match:
+            try:
+                parsed_extra = json.loads(json_match.group(1))
+                if isinstance(parsed_extra, dict):
+                    for k, v in parsed_extra.items():
+                        if k and v and str(v).upper() != "NONE":
+                            self._last_extra_captures[str(k).strip()] = str(v).strip()
+            except Exception:
+                pass
+
         return reply, advance_stage, captured_field, captured_val
 
-    def call_vps_claude(
-        self, 
-        user_msg: str, 
-        emotion_meta: Dict[str, Any], 
-        prosody_info: Dict[str, Any]
-    ) -> Optional[Tuple[str, bool, Optional[str], Optional[str]]]:
-        """Query VPS Claude with Full Multi-Turn History, Emotion/Sentiment Context & Goal-Gating."""
-        if not USE_VPS_CLAUDE or not VPS_CLAUDE_TOKEN:
-            return None
-
-        prompt = self._build_llm_prompt(user_msg, emotion_meta, include_system=True)
-
-    def _build_llm_prompt(self, user_msg: str, emotion_meta: Dict[str, Any], include_system: bool = False) -> str:
-        """Build compact, high-empathy prompt covering full conversation intelligence."""
+    def _build_llm_prompt(
+        self,
+        user_msg: str,
+        emotion_meta: Dict[str, Any],
+        prosody_info: Optional[Dict[str, Any]] = None,
+        include_system: bool = False,
+    ) -> str:
+        """Build rich, voice-first prompt with full recent context and emotion cues."""
+        prosody_info = prosody_info or {}
         history_lines = []
-        for turn in self.history[-5:]:
-            speaker = "U" if turn["speaker"] == "user" else "H"
-            history_lines.append(f"{speaker}: {turn['text'][:160]}")
-        history_str = "\n".join(history_lines) if history_lines else "Start"
+        for turn in self.history[-8:]:
+            speaker = "User" if turn["speaker"] == "user" else "Hero"
+            history_lines.append(f"{speaker}: {turn['text'][:320]}")
+        history_str = "\n".join(history_lines) if history_lines else "Start of conversation"
 
         captured_parts = []
         for k in ("pride_2026", "pride_2027", "movie_scene", "character_name", "grounding_story"):
             v = self.manifestation_data.get(k)
             if v:
-                captured_parts.append(f"{k}={v[:80]}")
+                captured_parts.append(f"{k}={v[:120]}")
         captured_str = " | ".join(captured_parts) if captured_parts else "None yet"
 
         sys_block = f"{MASTER_SYSTEM_PROMPT}\n\n" if include_system else ""
@@ -297,64 +336,82 @@ class HeroBrain:
         qualities_str = ", ".join(qualities_list) if isinstance(qualities_list, list) and qualities_list else ""
         extra_ctx = []
         if mood_str:
-            extra_ctx.append(f"Current Mood: {mood_str}")
+            extra_ctx.append(f"Pre-call Mood: {mood_str}")
         if qualities_str:
             extra_ctx.append(f"Core Qualities: {qualities_str}")
         extra_line = f"{' | '.join(extra_ctx)}\n" if extra_ctx else ""
+
         emotion_label = emotion_meta.get("label", "Reflective")
+        guidance_cue = emotion_meta.get("guidance_cue", "")
         pace_label = prosody_info.get("pace_label", "Centered")
+        next_stage = min(7, self.current_stage + 1)
+        next_goal_line = (
+            f"If ADVANCE_STAGE is YES, smoothly transition into Stage {next_stage} ({STAGE_NAMES.get(next_stage)}): "
+            f"{STAGE_GOALS.get(next_stage, '')}"
+            if self.current_stage < 7
+            else ""
+        )
+
         return f"""{sys_block}CONTEXT:
-User: {self.user_name or 'Friend'} | Stage: {self.current_stage} ({STAGE_NAMES.get(self.current_stage, 'OPEN')})
-Stage Goal: {STAGE_GOALS.get(self.current_stage, '')}
+User: {self.user_name or 'Friend'} | Current Stage: {self.current_stage} ({STAGE_NAMES.get(self.current_stage, 'OPEN')})
+Stage {self.current_stage} Goal: {STAGE_GOALS.get(self.current_stage, '')}
+{next_goal_line}
 {extra_line}Captured so far (DO NOT re-ask these): {captured_str}
-Detected Emotion & Pace: {emotion_label} | {pace_label}
+Emotion & Pace: {emotion_label} | {pace_label}{f' | Cue: {guidance_cue}' if guidance_cue else ''}
 Recent conversation:
 {history_str}
 Latest user message: "{user_msg}"
 
-RULES:
-- Reply in warm, deeply human, emotionally attuned English ONLY (2-3 natural spoken sentences).
-- Match the user's emotional tone: be gentle and soothing if they sound tired/vulnerable/overwhelmed, celebratory if proud, energizing if bold, and grounding if uncertain.
-- Use their name ({self.user_name or 'Friend'}) naturally and weave in their questionnaire context when asking the next question.
-- Never repeat a question already in Recent conversation.
-- If the user has no answer ("I don't know", "nothing", etc.), give 2 simple options to choose from, or mention they can say "skip".
-- For Stages 1-5, end with ONE simple question (?). For Stage 7 (CLOSE), use the exact closing statement and ask NO questions.
+REMINDERS:
+- Reply in 1-2 crisp spoken sentences (15-28 words for Stages 1-5, ~35-45 words for Stage 6).
+- React to what {self.user_name or 'they'} actually just said before asking the next thing.
+- If the user is clarifying/answering an EARLIER year/stage (e.g. sharing a 2026 win while on Stage 3 PRIDE_2027), save it under `pride_2026` (NOT `pride_2027`), set `ADVANCE_STAGE: NO`, acknowledge it warmly, and ask the current stage question naturally.
+- If Stage 1-5, end with ONE natural question (?). If Stage 7, output ONLY the exact closing line.
 
 FORMAT (strict):
 REPLY: <natural spoken response>
 ADVANCE_STAGE: <YES|NO>
 CAPTURED_FIELD: <user_name|pride_2026|pride_2027|character_name|movie_scene|grounding_story|NONE>
 CAPTURED_VALUE: <short accurate value|NONE>
+CAPTURED_JSON: <optional JSON dict when 2+ fields appear, e.g. {{"movie_scene":"...","character_name":"..."}} or NONE>
 TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
+
+    def _groq_request_spec(
+        self,
+        user_msg: str,
+        emotion_meta: Dict[str, Any],
+        prosody_info: Dict[str, Any],
+    ) -> Tuple[str, Dict[str, str], Dict[str, Any]]:
+        prompt = self._build_llm_prompt(user_msg, emotion_meta, prosody_info, include_system=False)
+        headers = {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {GROQ_API_KEY}",
+            "User-Agent": "Manifest2027-Hero/1.0",
+        }
+        payload = {
+            "model": GROQ_LLM_MODEL,
+            "messages": [
+                {"role": "system", "content": MASTER_SYSTEM_PROMPT},
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.7,
+            "max_tokens": 180,
+        }
+        return "https://api.groq.com/openai/v1/chat/completions", headers, payload
 
     def call_groq_llm(
         self,
         user_msg: str,
         emotion_meta: Dict[str, Any],
-        prosody_info: Dict[str, Any]
+        prosody_info: Dict[str, Any],
     ) -> Optional[Tuple[str, bool, Optional[str], Optional[str]]]:
-        """Ultra-fast (~0.4-0.8s) Groq Llama 3.3 70B brain."""
+        """Fast synchronous Groq LLM call (used by CLI & sync callers)."""
         if not GROQ_API_KEY:
             return None
-
-        prompt = self._build_llm_prompt(user_msg, emotion_meta, include_system=True)
         try:
-            payload = {
-                "model": GROQ_LLM_MODEL,
-                "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.65,
-                "max_tokens": 220
-            }
-            req = urllib.request.Request(
-                "https://api.groq.com/openai/v1/chat/completions",
-                data=json.dumps(payload).encode("utf-8"),
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": f"Bearer {GROQ_API_KEY}",
-                    "User-Agent": "Manifest2027-Hero/1.0"
-                }
-            )
-            with urllib.request.urlopen(req, timeout=4.0) as resp:
+            url, headers, payload = self._groq_request_spec(user_msg, emotion_meta, prosody_info)
+            req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers)
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 reply_text = data["choices"][0]["message"]["content"].strip()
                 if reply_text:
@@ -365,45 +422,54 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
             print(f"[Groq LLM Fallback Triggered] {e}")
         return None
 
-    def call_gemini_llm(
+    async def call_groq_llm_async(
         self,
         user_msg: str,
         emotion_meta: Dict[str, Any],
-        prosody_info: Dict[str, Any]
+        prosody_info: Dict[str, Any],
+        http_session: Any = None,
     ) -> Optional[Tuple[str, bool, Optional[str], Optional[str]]]:
-        """Direct Gemini Flash brain with MASTER_SYSTEM_PROMPT instruction + fast fallback."""
-        if not GEMINI_API_KEY:
+        """Async Groq LLM call reusing persistent aiohttp session for low latency."""
+        if not GROQ_API_KEY or aiohttp is None:
             return None
-
-        prompt = self._build_llm_prompt(user_msg, emotion_meta, include_system=True)
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
+        url, headers, payload = self._groq_request_spec(user_msg, emotion_meta, prosody_info)
+        owns_session = http_session is None
+        session = http_session or aiohttp.ClientSession()
         try:
-            payload = {
-                "systemInstruction": {"parts": [{"text": MASTER_SYSTEM_PROMPT}]},
-                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
-                "generationConfig": {
-                    "temperature": 0.65,
-                    "maxOutputTokens": 250,
-                    "thinkingConfig": {"thinkingBudget": 0}
-                }
-            }
-            req = urllib.request.Request(
+            async with session.post(
                 url,
-                data=json.dumps(payload).encode("utf-8"),
-                headers={"Content-Type": "application/json"}
-            )
-            with urllib.request.urlopen(req, timeout=6.0) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                reply_text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                json=payload,
+                headers=headers,
+                timeout=aiohttp.ClientTimeout(total=3.0),
+            ) as resp:
+                if resp.status != 200:
+                    err_txt = await resp.text()
+                    raise RuntimeError(f"Groq HTTP {resp.status}: {err_txt[:120]}")
+                data = await resp.json()
+                reply_text = data["choices"][0]["message"]["content"].strip()
                 if reply_text:
                     parsed = self._parse_claude_response(reply_text)
-                    print(f"\n[⚡ Gemini {GEMINI_MODEL}] Spoken: '{parsed[0][:60]}...' | Advance: {parsed[1]}")
+                    print(f"\n[⚡ Groq Async {GROQ_LLM_MODEL}] Spoken: '{parsed[0][:60]}...' | Advance: {parsed[1]}")
                     return parsed
         except Exception as e:
-            print(f"[Gemini LLM Fallback Triggered] {e}")
+            print(f"[Groq Async Fallback Triggered] {e}")
+        finally:
+            if owns_session:
+                await session.close()
         return None
 
+    def call_vps_claude(
+        self,
+        user_msg: str,
+        emotion_meta: Dict[str, Any],
+        prosody_info: Dict[str, Any],
+    ) -> Optional[Tuple[str, bool, Optional[str], Optional[str]]]:
+        """Query VPS Claude with Full Multi-Turn History, Emotion/Sentiment Context & Goal-Gating."""
+        if not USE_VPS_CLAUDE or not VPS_CLAUDE_TOKEN:
+            return None
+
         try:
+            prompt = self._build_llm_prompt(user_msg, emotion_meta, prosody_info, include_system=True)
             ctx = ssl.create_default_context()
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
@@ -413,10 +479,10 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
                 data=json.dumps({"prompt": prompt}).encode("utf-8"),
                 headers={
                     "Content-Type": "application/json",
-                    "Authorization": f"Bearer {VPS_CLAUDE_TOKEN}"
-                }
+                    "Authorization": f"Bearer {VPS_CLAUDE_TOKEN}",
+                },
             )
-            with urllib.request.urlopen(req, context=ctx, timeout=8.0) as resp:
+            with urllib.request.urlopen(req, context=ctx, timeout=4.5) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 reply_text = data.get("reply", "").strip()
                 if reply_text:
@@ -428,31 +494,174 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
 
         return None
 
+    async def call_vps_claude_async(
+        self,
+        user_msg: str,
+        emotion_meta: Dict[str, Any],
+        prosody_info: Dict[str, Any],
+        http_session: Any = None,
+    ) -> Optional[Tuple[str, bool, Optional[str], Optional[str]]]:
+        """Async VPS Claude fallback reusing persistent aiohttp session."""
+        if not USE_VPS_CLAUDE or not VPS_CLAUDE_TOKEN or aiohttp is None:
+            return None
+
+        prompt = self._build_llm_prompt(user_msg, emotion_meta, prosody_info, include_system=True)
+        owns_session = http_session is None
+        session = http_session or aiohttp.ClientSession()
+        try:
+            async with session.post(
+                VPS_CLAUDE_URL,
+                json={"prompt": prompt},
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": f"Bearer {VPS_CLAUDE_TOKEN}",
+                },
+                ssl=False,
+                timeout=aiohttp.ClientTimeout(total=4.5),
+            ) as resp:
+                if resp.status != 200:
+                    raise RuntimeError(f"VPS Claude HTTP {resp.status}")
+                data = await resp.json()
+                reply_text = data.get("reply", "").strip()
+                if reply_text:
+                    parsed = self._parse_claude_response(reply_text)
+                    print(f"\n[⚡ VPS Claude Async] Spoken: '{parsed[0][:60]}...' | Advance: {parsed[1]}")
+                    return parsed
+        except Exception as e:
+            print(f"[VPS Claude Async Fallback Triggered] {e}")
+        finally:
+            if owns_session:
+                await session.close()
+        return None
+
+    def _gemini_request_spec(
+        self,
+        user_msg: str,
+        emotion_meta: Dict[str, Any],
+        prosody_info: Dict[str, Any],
+    ) -> Tuple[str, Dict[str, Any]]:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent?key={GEMINI_API_KEY}"
+        prompt = self._build_llm_prompt(user_msg, emotion_meta, prosody_info, include_system=False)
+        gen_cfg: Dict[str, Any] = {
+            "temperature": 0.7,
+            "maxOutputTokens": 200,
+        }
+        if "lite" not in GEMINI_MODEL.lower():
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
+        payload = {
+            "systemInstruction": {"parts": [{"text": MASTER_SYSTEM_PROMPT}]},
+            "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+            "generationConfig": gen_cfg,
+        }
+        return url, payload
+
+    def call_gemini_llm(
+        self,
+        user_msg: str,
+        emotion_meta: Dict[str, Any],
+        prosody_info: Dict[str, Any],
+    ) -> Optional[Tuple[str, bool, Optional[str], Optional[str]]]:
+        """Direct Gemini Flash brain with MASTER_SYSTEM_PROMPT instruction + fast fallback."""
+        if not GEMINI_API_KEY:
+            return None
+
+        url, payload = self._gemini_request_spec(user_msg, emotion_meta, prosody_info)
+        try:
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=5.5) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                reply_text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                if reply_text:
+                    parsed = self._parse_claude_response(reply_text)
+                    print(f"\n[⚡ Gemini {GEMINI_MODEL}] Spoken: '{parsed[0][:60]}...' | Advance: {parsed[1]}")
+                    return parsed
+        except Exception as e:
+            print(f"[Gemini LLM Fallback Triggered] {e}")
+        return None
+
+    async def call_gemini_llm_async(
+        self,
+        user_msg: str,
+        emotion_meta: Dict[str, Any],
+        prosody_info: Dict[str, Any],
+        http_session: Any = None,
+    ) -> Optional[Tuple[str, bool, Optional[str], Optional[str]]]:
+        """Async Gemini Flash call reusing persistent aiohttp session."""
+        if not GEMINI_API_KEY or aiohttp is None:
+            return None
+
+        url, payload = self._gemini_request_spec(user_msg, emotion_meta, prosody_info)
+        owns_session = http_session is None
+        session = http_session or aiohttp.ClientSession()
+        try:
+            async with session.post(
+                url,
+                json=payload,
+                headers={"Content-Type": "application/json"},
+                timeout=aiohttp.ClientTimeout(total=5.5),
+            ) as resp:
+                if resp.status != 200:
+                    err_txt = await resp.text()
+                    raise RuntimeError(f"Gemini HTTP {resp.status}: {err_txt[:150]}")
+                data = await resp.json()
+                reply_text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                if reply_text:
+                    parsed = self._parse_claude_response(reply_text)
+                    print(f"\n[⚡ Gemini Async {GEMINI_MODEL}] Spoken: '{parsed[0][:60]}...' | Advance: {parsed[1]}")
+                    return parsed
+        except Exception as e:
+            print(f"[Gemini Async Fallback Triggered] {e}")
+        finally:
+            if owns_session:
+                await session.close()
+        return None
+
     def _fallback_turn(
-        self, 
-        user_msg: str, 
-        emotion_meta: Dict[str, Any], 
+        self,
+        user_msg: str,
+        emotion_meta: Dict[str, Any],
         prosody_meta: Dict[str, Any],
-        was_interrupted: bool = False
+        was_interrupted: bool = False,
     ) -> Tuple[str, bool]:
-        """Intelligent, Goal-Gated Fallback when Claude is offline."""
+        """Warm, goal-gated fallback when LLM providers are unavailable."""
         msg_lower = user_msg.lower().strip()
         words = set(re.findall(r"\b[a-z']+\b", msg_lower))
 
-        # Strict word-boundary greeting detection: never falsely trigger on words like "nothing", "this", "shine"
         is_greeting = bool(words & {"hi", "hello", "hey", "namaste", "sup", "yo", "hola", "heyy", "hii", "hie"}) and len(msg_lower) < 20
         is_evasive = bool(
             words & {"nothing", "none", "idk", "zero", "kuch", "nah", "nope"}
-            or any(phrase in msg_lower for phrase in ["not sure", "dont know", "don't know", "roller coaster", "hard year", "bad year", "kuch nahi", "nothing really", "not much", "no idea", "not really", "nothing special"])
+            or any(
+                phrase in msg_lower
+                for phrase in [
+                    "not sure", "dont know", "don't know", "roller coaster", "hard year",
+                    "bad year", "kuch nahi", "nothing really", "not much", "no idea",
+                    "not really", "nothing special",
+                ]
+            )
         )
 
-        prefix = ""
-        if was_interrupted:
-            prefix = "Got you. "
+        prefix = "Got you. " if was_interrupted else ""
 
         hesitation_bridge = ""
         if prosody_meta.get("disfluency_score", 0.0) >= 0.5:
-            hesitation_bridge = "We felt that quiet hesitation... Take an easy breath. "
+            hesitation_bridge = "Take an easy breath — no rush at all. "
+
+        primary_emotion = emotion_meta.get("primary_emotion", "")
+        emotion_ack_map = {
+            "grief_loss_regret": "I'm so sorry for the grief you carried — keeping going through that loss takes real strength. ",
+            "overwhelmed_burnout": "Take a slow breath — you've been carrying a lot, and there's zero pressure here. ",
+            "frustration_anger": "I hear how frustrating that's been — that fire makes total sense. ",
+            "impostor_shame": "Self-doubt is loud sometimes, even when you've already proven yourself. ",
+            "loneliness_isolation": "You don't have to carry all of that alone right now — I'm right here with you. ",
+            "vulnerable_tender": "Thank you for being so honest about how that felt. ",
+            "skeptical_guarded": "Totally fair to be skeptical — you don't need blind belief here, just what's real to you. ",
+            "confused_crossroads": "When everything feels foggy, we don't need the whole map — just one small step. ",
+        }
+        emotion_ack = emotion_ack_map.get(primary_emotion, "")
 
         if self.current_stage == 1:
             extracted = self._extract_name(user_msg)
@@ -460,50 +669,44 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
                 self.user_name = extracted
                 self.manifestation_data["user_name"] = self.user_name
                 return (
-                    f"{prefix}Wonderful to have you with us, {self.user_name}. Let's dive in: "
-                    "looking back at 2026, what's one thing from that year you're really proud of, big or quiet?",
-                    True
+                    f"{prefix}So nice to meet you, {self.user_name}. Looking back at 2026, what's one thing — big or quiet — that you actually feel proud of?",
+                    True,
                 )
             elif not self.user_name:
-                greeting_word = "Hello" if "hello" in user_msg.lower() else ("Hey there" if "hey" in user_msg.lower() else "Welcome")
+                greeting_word = "Hello" if "hello" in msg_lower else ("Hey there" if "hey" in msg_lower else "Welcome")
                 return (
-                    f"{prefix}{greeting_word}! Before we dive into dreaming about your 2027, who are we speaking with today?",
-                    False
+                    f"{prefix}{greeting_word}! Before we chat about your 2027, what should I call you today?",
+                    False,
                 )
             else:
                 return (
-                    f"{prefix}Welcome, {self.user_name}. A few minutes to dream out loud about your 2027. "
-                    "Tell us, what is the one thing from 2026 you're really proud of?",
-                    True
+                    f"{prefix}Welcome, {self.user_name}. What's one thing from 2026 you feel genuinely proud of?",
+                    True,
                 )
 
         elif self.current_stage == 2:
             self.stage_attempts[2] += 1
             if is_greeting:
                 return (
-                    f"{prefix}Hi {self.user_name}, so glad you're here with us. Let's take an easy breath together. "
-                    "Looking back across 2026, what's one thing from that year you feel proud of, big or quiet?",
-                    False
+                    f"{prefix}Hey {self.user_name}, glad you're here. Take an easy breath — looking back at 2026, what's one thing you feel proud of, big or quiet?",
+                    False,
                 )
             if is_evasive or hesitation_bridge:
                 if self.stage_attempts[2] <= 1:
                     return (
-                        f"{prefix}I know it's hard when you look back and feel like there was nothing. A heavy year takes so much out of us just to make it through, and surviving that is something to honor... Was there even one quiet choice you made for yourself, or one hard day you got through?",
-                        False
+                        f"{prefix}{hesitation_bridge}Honestly, some years are just heavy and getting through them takes a lot. Was there even one tough day you made it through, or one small choice you made for yourself in 2026?",
+                        False,
                     )
-                else:
-                    # User affirmed 2026 was tough or empty - honor their quiet resilience and smoothly carry them forward
-                    self.manifestation_data["pride_2026"] = user_msg or "quiet resilience through hard days"
-                    return (
-                        f"{prefix}That is completely okay, {self.user_name}. You don't have to force a highlight reel here. Just waking up and continuing forward on the hardest days is a quiet victory. Let's carry that resilience forward: looking ahead into 2027, what do you want to feel deeply, audaciously proud of?",
-                        True
-                    )
-            # User gave a real answer
+                self.manifestation_data["pride_2026"] = user_msg or "quiet resilience through hard days"
+                return (
+                    f"{prefix}That's completely okay, {self.user_name} — you don't need a highlight reel for 2026 to count. Looking ahead to 2027, what's one thing you'd really love to feel proud of?",
+                    True,
+                )
             self.manifestation_data["pride_2026"] = user_msg
+            ack = emotion_ack or "Honestly, that takes real heart. "
             return (
-                f"{prefix}That took real diligence and heart. Savor that for a second... "
-                "Now let's step across into 2027: What do you want to be deeply, audaciously proud of in 2027?",
-                True
+                f"{prefix}{ack}Looking ahead to 2027, what's one thing you'd love to feel genuinely proud of?",
+                True,
             )
 
         elif self.current_stage == 3:
@@ -511,73 +714,74 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
             if is_evasive or len(msg_lower) < 4:
                 if self.stage_attempts[3] <= 1:
                     return (
-                        f"{prefix}{hesitation_bridge}Don't hold back on the audacity. Even if it feels far away right now—if you knew you couldn't fail, what's one dream you'd love to claim in 2027?",
-                        False
+                        f"{prefix}{hesitation_bridge}No pressure to make it huge. If you think about work, health, or just how you want your days to feel, what would make 2027 feel good?",
+                        False,
                     )
-                else:
-                    self.manifestation_data["pride_2027"] = user_msg or "peace, sovereignty and clarity"
-                    return (
-                        f"{prefix}Let's make it simple: picture one morning in 2027 where you wake up feeling completely at ease with your life. Which scene do you see in your mind?",
-                        True
-                    )
+                self.manifestation_data["pride_2027"] = user_msg or "peace, clarity, and freedom"
+                return (
+                    f"{prefix}Let's keep it simple: picture one calm morning in 2027 where life feels right. Where are you, and what are you doing?",
+                    True,
+                )
             self.manifestation_data["pride_2027"] = user_msg
+            ack = emotion_ack or "I can really feel how much that matters to you. "
             return (
-                f"{prefix}Feel the energy in that dream. Picture your 2027 like a movie scene. "
-                "Which scene do you love most, and what are you doing when others look at you?",
-                True
+                f"{prefix}{ack}If 2027 were a quick movie scene, where are you in that happy moment and what nickname would you give that future you?",
+                True,
             )
 
         elif self.current_stage == 4:
             self.manifestation_data["movie_scene"] = user_msg
-            char_name = self.context.get("characterNameIdea") or "The Sovereign Creator"
+            nick_match = re.search(
+                r"(?:nickname|call\s+(?:me|her|him)|name\s+(?:it|her|him))\s+([A-Za-z][A-Za-z\s'-]{1,28})",
+                user_msg,
+                re.IGNORECASE,
+            )
+            extracted_nick = nick_match.group(1).strip(" .,!?\"'") if nick_match else ""
+            char_name = extracted_nick or self.context.get("characterNameIdea") or "The Sovereign Creator"
             self.manifestation_data["character_name"] = char_name
             return (
-                f"{prefix}That scene is vivid and alive. We see you as {char_name}. "
-                "When have you already been this person in your own life? Give us one real story of courage you pulled off.",
-                True
+                f"{prefix}I can picture that scene clearly — {char_name} fits you well. When in your real life have you already shown a bit of that same strength, even in a small way?",
+                True,
             )
 
         elif self.current_stage == 5:
             self.manifestation_data["grounding_story"] = user_msg
             return (
-                f"{prefix}So this is someone you already are. You carry that strength in your bones.",
-                True
+                f"{prefix}See? So this is someone you already are — you've already proven you carry that in you. Ready to hear your 2027 mirror?",
+                True,
             )
 
         elif self.current_stage == 6:
-            p26 = self.manifestation_data.get("pride_2026") or "your quiet resilience"
-            p27 = self.manifestation_data.get("pride_2027") or "creative sovereignty"
+            p26 = self.manifestation_data.get("pride_2026") or "making it through 2026"
+            p27 = self.manifestation_data.get("pride_2027") or "your 2027 vision"
             char = self.manifestation_data.get("character_name") or "The Sovereign Creator"
             qualities = self.context.get("coreQualities") or ["Quiet Intuition", "Resilience", "Creative Sovereignty"]
             qualities_str = ", ".join(qualities[:3])
             return (
-                f"{prefix}When you reflect on moving from '{p26}' into your audacious 2027 of '{p27}', "
-                f"you are not trying to figure it out—you are {char} who has already arrived. "
-                f"You carry that {qualities_str} in your bones.",
-                True
+                f"{prefix}Putting it all together — from '{p26}' to dreaming up '{p27}' as {char} — "
+                f"you're not starting from zero. You already carry {qualities_str}. Does that feel like the real you?",
+                True,
             )
 
         elif self.current_stage >= 7:
             return f"{prefix}{CEREMONIAL_CLOSE_STATEMENT}", True
 
-        return f"{prefix}We are right here with you. Tell us more.", False
+        return f"{prefix}I'm right here with you — tell me a little more.", False
 
-    def process_turn(
-        self, 
-        user_message: str = "", 
-        was_interrupted: bool = False,
-        audio_duration_sec: float = 0.0
-    ) -> Dict[str, Any]:
-        """Process turn with goal-gated stage progression & full context memory."""
+    def _prepare_turn_context(
+        self,
+        user_message: str,
+        was_interrupted: bool,
+        audio_duration_sec: float,
+    ) -> Tuple[Optional[Dict[str, Any]], str, Dict[str, Any], Dict[str, Any]]:
+        """Clean input, handle pure filler pauses, and compute prosody, emotion & arc."""
         raw_msg = user_message.strip()
         user_msg_clean = strip_speech_fillers(raw_msg) if raw_msg else ""
 
-        # If the user sent only vocal hesitation fillers ("hmm", "uhhh", "umm") on text/chat,
-        # pause gently without advancing stage or polluting history.
         if raw_msg and not user_msg_clean:
-            return {
+            filler_resp = {
                 "source": "filler_pause",
-                "hero_response": "Take your time, we're right here whenever you're ready.",
+                "hero_response": "Take your time — I'm right here whenever you're ready.",
                 "current_stage": self.current_stage,
                 "stage_name": STAGE_NAMES.get(self.current_stage, "OPEN"),
                 "is_finished": self.is_finished,
@@ -585,26 +789,20 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
                 "emotion": self.emotion_engine.analyze(raw_msg, stage=self.current_stage),
                 "prosody": self.prosody_engine.analyze_utterance(raw_msg, audio_duration_sec=audio_duration_sec),
                 "trajectory": self.arc_engine.get_trajectory_summary(),
-                "manifestation_board": self.manifestation_data
+                "manifestation_board": self.manifestation_data,
             }
+            return filler_resp, "", {}, {}
 
         if user_msg_clean:
             self.history.append({"speaker": "user", "text": user_msg_clean})
 
-        # 1. Acoustic & Prosody Analysis
         prosody_meta = self.prosody_engine.analyze_utterance(user_msg_clean, audio_duration_sec=audio_duration_sec)
-        
-        # 2. 15-Emotion Spectrum Analysis
         emotion_meta = self.emotion_engine.analyze(user_msg_clean, stage=self.current_stage)
-
-        # 3. Session Trajectory Arc
         self.arc_engine.record_turn(self.current_stage, emotion_meta, prosody_meta, user_msg_clean)
+        return None, user_msg_clean, prosody_meta, emotion_meta
 
-        hero_response = ""
-        should_advance = False
-        source = "ceremonial"
-
-        # Universal Skip Handler (Stages 1-6): let user skip any step cleanly
+    def _handle_non_llm_stages(self, user_msg_clean: str) -> Optional[Tuple[str, str]]:
+        """Handle universal skip, Stage 1 pre-filled/name fast-paths, and Stage 7 close. Returns (hero_response, source) or None if LLM needed."""
         msg_lower_skip = re.sub(r"[^\w\s']", " ", user_msg_clean.lower()).strip()
         skip_exact = {"skip", "pass", "next", "skip it", "skip this", "next question", "next step", "move on", "skip question"}
         skip_phrases = ("skip this", "skip the question", "next question", "move on", "don't want to answer", "dont want to answer", "let's skip", "lets skip")
@@ -612,23 +810,21 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
 
         if is_skip and 1 <= self.current_stage < 7:
             self.current_stage = min(7, self.current_stage + 1)
-            source = "skip"
             if self.current_stage == 7:
                 self.is_finished = True
-                hero_response = f"No problem at all, we can leave that one aside. {CEREMONIAL_CLOSE_STATEMENT}"
-            else:
-                bridge_q = STAGE_BRIDGE_QUESTIONS.get(self.current_stage, "")
-                hero_response = f"Totally fine, we can skip that one and keep going. {bridge_q}".strip()
+                return f"No problem at all, let's leave that one aside. {CEREMONIAL_CLOSE_STATEMENT}", "skip"
+            bridge_q = STAGE_BRIDGE_QUESTIONS.get(self.current_stage, "")
+            return f"Totally fine, let's skip that one and keep going. {bridge_q}".strip(), "skip"
 
-        # Stage 1 is the ceremonial opening (Ask Name if not provided, or welcome with questionnaire context)
-        elif self.current_stage == 1:
+        if self.current_stage == 1:
             if not self.user_name and not user_msg_clean:
-                hero_response = (
-                    "Hey, welcome! We have a few minutes to chat and dream a little about your 2027 — no pressure at all. "
-                    "Before we start, what name should we call you?"
-                )
                 self.current_stage = 1
-            elif self.user_name and not user_msg_clean:
+                return (
+                    "Hey, welcome! Let's take a few easy minutes to dream a little about your 2027 — no pressure at all. "
+                    "Before we start, what name should I call you?",
+                    "ceremonial",
+                )
+            if self.user_name and not user_msg_clean:
                 mood = self.context.get("current_mood", "").strip()
                 p26 = self.manifestation_data.get("pride_2026", "").strip()
                 p27 = self.manifestation_data.get("pride_2027", "").strip()
@@ -638,171 +834,194 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
                 if mood:
                     mood_lower = mood.lower()
                     if "overwhelmed" in mood_lower or "tired" in mood_lower:
-                        mood_ack = "Take a slow, easy breath — there is zero rush here today. "
+                        mood_ack = "Take a slow breath — zero rush here today. "
                     elif "crossroads" in mood_lower:
                         mood_ack = "Being at a crossroads takes honesty, and we can take this one step at a time. "
                     elif "determined" in mood_lower or "fired" in mood_lower:
-                        mood_ack = "We love that focused energy you're bringing in today. "
+                        mood_ack = "Love that focused energy you're bringing in today. "
                     elif "calm" in mood_lower:
-                        mood_ack = "That grounded stillness you're carrying is the best place to dream from. "
+                        mood_ack = "That calm headspace you're in is the best place to dream from. "
                     else:
-                        mood_ack = "We love that hopeful energy you're bringing in today. "
+                        mood_ack = "Love that hopeful energy you're bringing in today. "
 
                 if p26 and p27:
                     char_ref = f" as {char_name}" if char_name else ""
-                    hero_response = (
-                        f"Welcome, {self.user_name}. {mood_ack}"
-                        f"First, honoring your 2026 pride in {p26} — that took real heart. "
-                        f"And looking at your 2027 dream of {p27}{char_ref}: picture it like a movie scene. "
-                        "What does an ordinary morning in that 2027 life look and feel like for you?"
-                    )
                     self.current_stage = 4
-                elif p26:
-                    hero_response = (
+                    return (
                         f"Welcome, {self.user_name}. {mood_ack}"
-                        f"Honoring your 2026 pride in {p26} — that is something real to carry forward. "
-                        "Now looking ahead to the end of 2027, what do you want to feel most audaciously proud of?"
+                        f"First, honoring your 2026 win with {p26} — that took real heart. "
+                        f"Looking at your 2027 dream of {p27}{char_ref}: what does a normal, happy morning in that life look like for you?",
+                        "ceremonial",
                     )
+                if p26:
                     self.current_stage = 3
-                elif p27:
-                    hero_response = (
+                    return (
                         f"Welcome, {self.user_name}. {mood_ack}"
-                        f"We see your 2027 vision of {p27}. Before we step into that scene, "
-                        "what is one moment from 2026 you still feel quietly proud of?"
+                        f"Honoring your 2026 win with {p26} — that's something real to build on. "
+                        "Looking ahead to 2027, what's one thing you'd really love to feel proud of?",
+                        "ceremonial",
                     )
+                if p27:
                     self.current_stage = 2
-                else:
-                    hero_response = (
+                    return (
                         f"Welcome, {self.user_name}. {mood_ack}"
-                        "Let's take a few minutes to dream out loud about your 2027. "
-                        "Looking back at 2026 first, what's one thing from that year you feel proud of?"
+                        f"I see your 2027 vision of {p27}. Before we picture that scene, "
+                        "what's one moment from 2026 you still feel quietly proud of?",
+                        "ceremonial",
                     )
-                    self.current_stage = 2
-            elif not self.user_name and user_msg_clean:
+                self.current_stage = 2
+                return (
+                    f"Welcome, {self.user_name}. {mood_ack}"
+                    "Let's take a few minutes to dream out loud about your 2027. "
+                    "Looking back at 2026 first, what's one thing from that year you feel proud of?",
+                    "ceremonial",
+                )
+            if not self.user_name and user_msg_clean:
                 extracted_name = self._extract_name(user_msg_clean)
                 if extracted_name:
                     self.user_name = extracted_name
                     self.manifestation_data["user_name"] = self.user_name
-                    hero_response = (
-                        f"So nice to have you here, {self.user_name}! Let's take this nice and easy. "
-                        "Looking back at 2026, what's one thing from that year you feel proud of — big or small?"
-                    )
-                    self.current_stage = 2
-                else:
-                    # Try fast Groq LLM first (then VPS Claude) for natural phrases / name extraction / questions
-                    is_pure_greeting = msg_lower_skip in self.COMMON_GREETINGS
-                    if not is_pure_greeting:
-                        llm_result = self.call_groq_llm(user_msg_clean, emotion_meta, prosody_meta)
-                        src_name = "groq"
-                        if not (llm_result and llm_result[0]):
-                            llm_result = self.call_vps_claude(user_msg_clean, emotion_meta, prosody_meta)
-                            src_name = "claude"
-
-                        if llm_result and llm_result[0]:
-                            hero_response, adv, field, val = llm_result
-                            source = src_name
-                            if field == "user_name" and val and val.upper() != "NONE":
-                                self.user_name = val.strip().title()
-                                self.manifestation_data["user_name"] = self.user_name
-                            if adv or self.user_name:
-                                self.current_stage = 2
-                                if "?" not in hero_response:
-                                    hero_response = f"{hero_response.rstrip('.!')}. {STAGE_BRIDGE_QUESTIONS[2]}"
-                            else:
-                                self.current_stage = 1
-                                if "?" not in hero_response:
-                                    hero_response = f"{hero_response.rstrip('.!')}. {STAGE_STAY_OPTIONS[1][0]}"
-                        else:
-                            hero_response = f"Good question — we're just here to dream a little about your 2027 together! {STAGE_STAY_OPTIONS[1][0]}"
-                            self.current_stage = 1
-                    else:
-                        greeting_word = "Hey there" if "hey" in user_msg_clean.lower() else ("Hello" if "hello" in user_msg_clean.lower() else "Welcome")
-                        hero_response = (
-                            f"{greeting_word}! We're glad you're here. Before we jump into 2027, what name should we call you today?"
+                    # If user only gave their name, fast-greet; if they also shared feelings/context, let LLM reply to them naturally
+                    if len(user_msg_clean.split()) <= 3:
+                        self.current_stage = 2
+                        return (
+                            f"So nice to meet you, {self.user_name}! Let's take this nice and easy. "
+                            "Looking back at 2026, what's one thing you feel proud of — big or small?",
+                            "ceremonial",
                         )
-                        self.current_stage = 1
-            else:
-                name_greeting = f", {self.user_name}" if self.user_name else ""
-                hero_response = (
-                    f"Hey{name_greeting}! We have a few minutes to dream a little about your 2027. "
-                    "Looking back at 2026, what's one thing from that year you feel proud of — big or small?"
-                )
-                self.current_stage = 2
-        
-        # Stage 7 is the exact close
-        elif self.current_stage >= 7:
-            hero_response = CEREMONIAL_CLOSE_STATEMENT
+                    return None
+                if msg_lower_skip in self.COMMON_GREETINGS:
+                    greeting_word = "Hey there" if "hey" in user_msg_clean.lower() else ("Hello" if "hello" in user_msg_clean.lower() else "Welcome")
+                    self.current_stage = 1
+                    return (
+                        f"{greeting_word}! Glad you're here. Before we jump into 2027, what name should I call you today?",
+                        "ceremonial",
+                    )
+                return None
+            name_greeting = f", {self.user_name}" if self.user_name else ""
+            self.current_stage = 2
+            return (
+                f"Hey{name_greeting}! Looking back at 2026 first, what's one thing from that year you feel proud of — big or small?",
+                "ceremonial",
+            )
+
+        if self.current_stage >= 7:
             self.is_finished = True
             self.current_stage = 7
+            return CEREMONIAL_CLOSE_STATEMENT, "ceremonial"
 
-        else:
-            self.stage_attempts[self.current_stage] = self.stage_attempts.get(self.current_stage, 0) + 1
-            # Query fast Groq LLM first (~0.7-1.5s), then VPS Claude Sonnet fallback (skip slow 6s Gemini timeout)
-            groq_result = self.call_groq_llm(user_msg_clean, emotion_meta, prosody_meta)
-            if groq_result:
-                reply, adv, field, val = groq_result
-                hero_response = reply
-                should_advance = adv
-                source = "groq"
-                if field and val:
-                    self.manifestation_data[field] = val
-                    if field == "user_name":
-                        self.user_name = val
+        return None
+
+    def _apply_stage1_llm_result(
+        self,
+        llm_result: Optional[Tuple[str, bool, Optional[str], Optional[str]]],
+        src_name: str,
+    ) -> Tuple[str, str]:
+        if llm_result and llm_result[0]:
+            hero_response, adv, field, val = llm_result
+            if field == "user_name" and val and val.upper() != "NONE":
+                self.user_name = val.strip().title()
+                self.manifestation_data["user_name"] = self.user_name
+            if adv or self.user_name:
+                self.current_stage = 2
+                if "?" not in hero_response:
+                    hero_response = f"{hero_response.rstrip('.!')}. {STAGE_BRIDGE_QUESTIONS[2]}"
             else:
-                claude_result = self.call_vps_claude(user_msg_clean, emotion_meta, prosody_meta)
-                if claude_result:
-                    reply, adv, field, val = claude_result
-                    hero_response = reply
-                    should_advance = adv
-                    source = "claude"
-                    if field and val:
-                        self.manifestation_data[field] = val
-                        if field == "user_name":
-                            self.user_name = val
-                else:
-                    # Intelligent Fallback
-                    hero_response, should_advance = self._fallback_turn(user_msg_clean, emotion_meta, prosody_meta, was_interrupted=was_interrupted)
-                    source = "fallback"
+                self.current_stage = 1
+                if "?" not in hero_response:
+                    hero_response = f"{hero_response.rstrip('.!')}. {STAGE_STAY_OPTIONS[1][0]}"
+            return hero_response, src_name
+        self.current_stage = 1
+        return f"Good question — I'm just here to chat and dream a little about your 2027 with you! {STAGE_STAY_OPTIONS[1][0]}", "ceremonial"
 
-            # Gentle flow guard: never let a single stage loop for more than 3 user turns
-            if 2 <= self.current_stage <= 5 and self.stage_attempts.get(self.current_stage, 0) >= 3 and not should_advance:
+    def _apply_stage_outcome(
+        self,
+        user_msg_clean: str,
+        llm_result: Optional[Tuple[str, bool, Optional[str], Optional[str]]],
+        src_name: str,
+        emotion_meta: Dict[str, Any],
+        prosody_meta: Dict[str, Any],
+        was_interrupted: bool,
+    ) -> Tuple[str, str]:
+        if llm_result and llm_result[0]:
+            reply, should_advance, field, val = llm_result
+            hero_response = reply
+            source = src_name
+            for k, v in getattr(self, "_last_extra_captures", {}).items():
+                if k in self.manifestation_data and v:
+                    self.manifestation_data[k] = v
+                    if k == "user_name":
+                        self.user_name = v
+            if field and val and field in self.manifestation_data:
+                self.manifestation_data[field] = val
+                if field == "user_name":
+                    self.user_name = val
+            if was_interrupted and not any(
+                p in hero_response.lower()[:40] for p in ("got you", "understood", "i hear you")
+            ):
+                hero_response = f"Got you. {hero_response}"
+        else:
+            hero_response, should_advance = self._fallback_turn(
+                user_msg_clean, emotion_meta, prosody_meta, was_interrupted=was_interrupted
+            )
+            source = "fallback"
+
+        if 2 <= self.current_stage <= 5 and self.stage_attempts.get(self.current_stage, 0) >= 3 and not should_advance:
+            should_advance = True
+
+        # Stage 4 often captures both scene and nickname in one reply; ensure neither is lost.
+        if self.current_stage == 4 and should_advance:
+            if not self.manifestation_data.get("movie_scene") and user_msg_clean:
+                self.manifestation_data["movie_scene"] = user_msg_clean
+            if not self.manifestation_data.get("character_name"):
+                nick_match = re.search(
+                    r"(?:nickname|call\s+(?:me|her|him|myself)|name\s+(?:it|her|him|myself))\s+([A-Za-z][A-Za-z\s'-]{1,28})",
+                    user_msg_clean,
+                    re.IGNORECASE,
+                )
+                if nick_match:
+                    self.manifestation_data["character_name"] = nick_match.group(1).strip(" .,!?\"'")
+
+        if self.current_stage == 6 and not should_advance:
+            msg_l = user_msg_clean.lower()
+            affirm_words = {"yes", "yeah", "yep", "true", "haan", "ha", "ji", "done", "finish"}
+            affirm_phrases = ["feel that", "this is it", "feels true", "so true", "completely true", "resonates", "hits home", "finish it"]
+            if (set(re.findall(r"\b[a-z]+\b", msg_l)) & affirm_words) or any(p in msg_l for p in affirm_phrases):
                 should_advance = True
 
-            # Deterministic Stage 6 Mirror -> Close safety net on user affirmation
-            if self.current_stage == 6 and not should_advance:
-                msg_l = user_msg_clean.lower()
-                affirm_words = {"yes", "yeah", "yep", "true", "haan", "ha", "ji", "done", "finish"}
-                affirm_phrases = ["feel that", "this is it", "feels true", "so true", "completely true", "resonates", "hits home", "finish it"]
-                if (set(re.findall(r"\b[a-z]+\b", msg_l)) & affirm_words) or any(p in msg_l for p in affirm_phrases):
-                    should_advance = True
+        if should_advance:
+            self.current_stage = min(7, self.current_stage + 1)
+            if self.current_stage == 4 and self.manifestation_data.get("movie_scene") and self.manifestation_data.get("character_name"):
+                self.current_stage = 5
+            if self.current_stage == 5 and self.manifestation_data.get("grounding_story"):
+                self.current_stage = 6
+            if self.current_stage == 7:
+                self.is_finished = True
+                if CEREMONIAL_CLOSE_STATEMENT not in hero_response:
+                    hero_response = f"{hero_response.rstrip('.!')} — {CEREMONIAL_CLOSE_STATEMENT}"
+            elif self.current_stage < 6 and "?" not in hero_response:
+                bridge_q = STAGE_BRIDGE_QUESTIONS.get(self.current_stage)
+                if bridge_q:
+                    hero_response = f"{hero_response.rstrip('.!')}. {bridge_q}"
+        else:
+            if self.current_stage < 6 and "?" not in hero_response:
+                opts = STAGE_STAY_OPTIONS.get(self.current_stage)
+                if opts:
+                    stay_q = opts[self.stage_attempts.get(self.current_stage, 0) % len(opts)]
+                    hero_response = f"{hero_response.rstrip('.!')}. {stay_q}"
 
-            # Advance stage only if the goal was genuinely unlocked
-            if should_advance:
-                self.current_stage = min(7, self.current_stage + 1)
-                # Smart catch-up: skip stages whose data was already captured in earlier turns
-                if self.current_stage == 4 and self.manifestation_data.get("movie_scene") and self.manifestation_data.get("character_name"):
-                    self.current_stage = 5
-                if self.current_stage == 5 and self.manifestation_data.get("grounding_story"):
-                    self.current_stage = 6
-                if self.current_stage == 7:
-                    self.is_finished = True
-                    if CEREMONIAL_CLOSE_STATEMENT not in hero_response:
-                        hero_response = f"{hero_response.rstrip('.!')} — {CEREMONIAL_CLOSE_STATEMENT}"
-                elif self.current_stage < 6 and "?" not in hero_response:
-                    bridge_q = STAGE_BRIDGE_QUESTIONS.get(self.current_stage)
-                    if bridge_q:
-                        hero_response = f"{hero_response.rstrip('.!')}. {bridge_q}"
-            else:
-                # Never leave the user hanging on a dead-end statement; vary stay options so we never repeat
-                if self.current_stage < 6 and "?" not in hero_response:
-                    opts = STAGE_STAY_OPTIONS.get(self.current_stage)
-                    if opts:
-                        stay_q = opts[self.stage_attempts.get(self.current_stage, 0) % len(opts)]
-                        hero_response = f"{hero_response.rstrip('.!')}. {stay_q}"
+        return hero_response, source
 
+    def _finalize_turn(
+        self,
+        hero_response: str,
+        source: str,
+        was_interrupted: bool,
+        emotion_meta: Dict[str, Any],
+        prosody_meta: Dict[str, Any],
+    ) -> Dict[str, Any]:
         self.history.append({"speaker": "hero", "text": hero_response})
         self._enrich_manifestation_board(emotion_meta)
-
         return {
             "source": source,
             "hero_response": hero_response,
@@ -813,8 +1032,107 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
             "emotion": emotion_meta,
             "prosody": prosody_meta,
             "trajectory": self.arc_engine.get_trajectory_summary(),
-            "manifestation_board": self.manifestation_data
+            "manifestation_board": self.manifestation_data,
         }
+
+    def _query_llm_sync(
+        self,
+        user_msg_clean: str,
+        emotion_meta: Dict[str, Any],
+        prosody_meta: Dict[str, Any],
+    ) -> Tuple[Optional[Tuple[str, bool, Optional[str], Optional[str]]], str]:
+        providers: List[Tuple[str, Any]] = [
+            ("groq", self.call_groq_llm),
+            ("gemini", self.call_gemini_llm),
+        ]
+        # Only fall back to slow VPS Claude if neither fast provider key is configured
+        if not GROQ_API_KEY and not GEMINI_API_KEY:
+            providers.append(("claude", self.call_vps_claude))
+        for src_name, fn in providers:
+            res = fn(user_msg_clean, emotion_meta, prosody_meta)
+            if res and res[0]:
+                return res, src_name
+        return None, "fallback"
+
+    async def _query_llm_async(
+        self,
+        user_msg_clean: str,
+        emotion_meta: Dict[str, Any],
+        prosody_meta: Dict[str, Any],
+        http_session: Any = None,
+    ) -> Tuple[Optional[Tuple[str, bool, Optional[str], Optional[str]]], str]:
+        providers: List[Tuple[str, Any]] = [
+            ("groq", self.call_groq_llm_async),
+            ("gemini", self.call_gemini_llm_async),
+        ]
+        if not GROQ_API_KEY and not GEMINI_API_KEY:
+            providers.append(("claude", self.call_vps_claude_async))
+        for src_name, fn in providers:
+            res = await fn(user_msg_clean, emotion_meta, prosody_meta, http_session=http_session)
+            if res and res[0]:
+                return res, src_name
+        return None, "fallback"
+
+    def process_turn(
+        self,
+        user_message: str = "",
+        was_interrupted: bool = False,
+        audio_duration_sec: float = 0.0,
+    ) -> Dict[str, Any]:
+        """Process turn synchronously with goal-gated stage progression & context memory."""
+        early, user_msg_clean, prosody_meta, emotion_meta = self._prepare_turn_context(
+            user_message, was_interrupted, audio_duration_sec
+        )
+        if early is not None:
+            return early
+
+        handled = self._handle_non_llm_stages(user_msg_clean)
+        if handled is not None:
+            hero_response, source = handled
+        elif self.current_stage == 1:
+            llm_result, src_name = self._query_llm_sync(user_msg_clean, emotion_meta, prosody_meta)
+            hero_response, source = self._apply_stage1_llm_result(llm_result, src_name)
+        else:
+            self.stage_attempts[self.current_stage] = self.stage_attempts.get(self.current_stage, 0) + 1
+            llm_result, src_name = self._query_llm_sync(user_msg_clean, emotion_meta, prosody_meta)
+            hero_response, source = self._apply_stage_outcome(
+                user_msg_clean, llm_result, src_name, emotion_meta, prosody_meta, was_interrupted
+            )
+
+        return self._finalize_turn(hero_response, source, was_interrupted, emotion_meta, prosody_meta)
+
+    async def process_turn_async(
+        self,
+        user_message: str = "",
+        was_interrupted: bool = False,
+        audio_duration_sec: float = 0.0,
+        http_session: Any = None,
+    ) -> Dict[str, Any]:
+        """Process turn asynchronously reusing persistent HTTP connection pooling."""
+        early, user_msg_clean, prosody_meta, emotion_meta = self._prepare_turn_context(
+            user_message, was_interrupted, audio_duration_sec
+        )
+        if early is not None:
+            return early
+
+        handled = self._handle_non_llm_stages(user_msg_clean)
+        if handled is not None:
+            hero_response, source = handled
+        elif self.current_stage == 1:
+            llm_result, src_name = await self._query_llm_async(
+                user_msg_clean, emotion_meta, prosody_meta, http_session=http_session
+            )
+            hero_response, source = self._apply_stage1_llm_result(llm_result, src_name)
+        else:
+            self.stage_attempts[self.current_stage] = self.stage_attempts.get(self.current_stage, 0) + 1
+            llm_result, src_name = await self._query_llm_async(
+                user_msg_clean, emotion_meta, prosody_meta, http_session=http_session
+            )
+            hero_response, source = self._apply_stage_outcome(
+                user_msg_clean, llm_result, src_name, emotion_meta, prosody_meta, was_interrupted
+            )
+
+        return self._finalize_turn(hero_response, source, was_interrupted, emotion_meta, prosody_meta)
 
     def _enrich_manifestation_board(self, emotion_meta: Dict[str, Any]) -> None:
         """Populate personalized affirmations, quote, and vision themes from questionnaire & conversation."""
@@ -854,8 +1172,8 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
 
         if p27 and p26:
             personal_quote = (
-                f"{name}, the same heart that carried you through {p26} in 2026 "
-                f"is already building your 2027 of {p27} — one calm, fearless day at a time."
+                f"{name}, the strength you showed in 2026 — {p26} — "
+                f"is already shaping your 2027 of {p27[0].lower() + p27[1:] if len(p27) > 1 and not p27.startswith('I ') else p27}, one steady day at a time."
             )
         elif p27:
             personal_quote = (
