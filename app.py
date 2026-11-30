@@ -287,7 +287,9 @@ async def _transcribe_whisper_bytes(audio_bytes: bytes, content_type: str = "aud
     form.add_field("language", "en")
     form.add_field("temperature", "0")
     form.add_field("response_format", "verbose_json")
-    form.add_field("prompt", "Manifest 2027, Janvi, calm, sunlit, confident, set boundaries, stayed calm.")
+    # Generic domain-context hint only — do NOT bias toward any specific person's name here,
+    # since that skews Whisper's transcription of other users' names.
+    form.add_field("prompt", "Manifest 2027, a calm conversation about personal goals and milestones.")
 
     session = await _get_http_session()
     owns_session = session is None

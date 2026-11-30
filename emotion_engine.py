@@ -112,7 +112,7 @@ PROFILES = {
         "polarity": -0.25,
         "voice_rate": "-8%",
         "voice_pitch": "-1Hz",
-        "guidance_cue": "Hold sacred space; mirror their raw honesty as genuine courage."
+        "guidance_cue": "Give them space; treat their honesty as real courage, in plain words."
     },
     EMOTION_GRIEF: {
         "label": "Grieving & Honoring Loss",
@@ -120,7 +120,7 @@ PROFILES = {
         "polarity": -0.80,
         "voice_rate": "-12%",
         "voice_pitch": "-2Hz",
-        "guidance_cue": "Never bypass their pain. Honor what was lost before speaking of 2027."
+        "guidance_cue": "Don't rush past their pain. Acknowledge what they lost before talking about 2027."
     },
     EMOTION_OVERWHELMED: {
         "label": "Overwhelmed & Burned Out",
@@ -136,7 +136,7 @@ PROFILES = {
         "polarity": -0.40,
         "voice_rate": "-2%",
         "voice_pitch": "+0Hz",
-        "guidance_cue": "Acknowledge the fire without judging. Channel that tension into sovereignty."
+        "guidance_cue": "Acknowledge the frustration without judging it. Help that energy feel useful, not stuck."
     },
     EMOTION_IMPOSTOR: {
         "label": "Impostor Doubt & Self-Judgement",
@@ -144,7 +144,7 @@ PROFILES = {
         "polarity": -0.50,
         "voice_rate": "-6%",
         "voice_pitch": "-1Hz",
-        "guidance_cue": "Ground them strictly in factual past evidence of their diligence."
+        "guidance_cue": "Remind them of a real, specific thing they already did well."
     },
     EMOTION_LONELINESS: {
         "label": "Solitary & Seeking Alignment",
@@ -184,7 +184,7 @@ PROFILES = {
         "polarity": 0.70,
         "voice_rate": "+0%",
         "voice_pitch": "+0Hz",
-        "guidance_cue": "Anchor their unyielding backbone. Reflect their battle-tested diligence."
+        "guidance_cue": "Reflect back their grit in plain words — they've kept going before."
     },
     EMOTION_PROUD: {
         "label": "Grounded Pride & Fulfillment",
@@ -200,7 +200,7 @@ PROFILES = {
         "polarity": 0.95,
         "voice_rate": "+3%",
         "voice_pitch": "+1Hz",
-        "guidance_cue": "Match their regal resonance. Reflect the leader already commanding the room."
+        "guidance_cue": "Match their energy. Reflect the confident leader they already sound like."
     },
     EMOTION_EUPHORIC: {
         "label": "Joyful & Exuberant",

@@ -1473,6 +1473,17 @@ export default function MirrorChamber() {
     preloadStage1Greeting();
   };
 
+  const handleSkip = () => {
+    if (
+      !isCallActiveRef.current ||
+      isCeremonyFinishedRef.current ||
+      isHeroSpeakingRef.current
+    )
+      return;
+    stopRecognitionSafe();
+    sendTurn("skip", false, 0, true);
+  };
+
   const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
     const val = chatText.trim();
@@ -1630,6 +1641,30 @@ export default function MirrorChamber() {
               </svg>
               <span>{isMuted ? "Unmute" : "Mute"}</span>
             </button>
+
+            {isCallActive && !isCeremonyFinished && (
+              <button
+                type="button"
+                onClick={handleSkip}
+                title="Skip this question and move to the next one"
+                className="flex items-center space-x-1.5 text-slate-600 hover:text-slate-900 transition px-2.5 py-1.5 rounded-xl hover:bg-slate-100/80 text-xs font-semibold cursor-pointer"
+              >
+                <svg
+                  className="w-4 h-4 text-indigo-500"
+                  fill="none"
+                  stroke="currentColor"
+                  viewBox="0 0 24 24"
+                >
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M13 5l7 7-7 7M5 5l7 7-7 7"
+                  />
+                </svg>
+                <span>Skip</span>
+              </button>
+            )}
 
             <div className="flex items-center space-x-1.5">
               <button

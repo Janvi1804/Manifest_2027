@@ -89,24 +89,29 @@ STAGE_STAY_QUESTIONS = {
 
 STAGE_STAY_OPTIONS = {
     1: [
-        "Before we jump in, what name should I call you today?",
-        "What would you like to be called? Or just say skip if you'd rather dive right in."
+        "Before we jump in, what name should I call you today? Or just say skip if you'd rather dive right in.",
+        "What would you like to be called? Or just say skip if you'd rather dive right in.",
+        "No pressure — just a first name is enough, or say skip to keep going."
     ],
     2: [
-        "It doesn't have to be huge — maybe a tough week you got through, or a habit you stuck with in 2026?",
-        "No pressure at all. Could it be something quiet, like helping someone out or saying no when you needed to? Or say 'skip' anytime."
+        "It doesn't have to be huge — maybe a tough week you got through, or a habit you stuck with in 2026? Or say skip anytime.",
+        "No pressure at all. Could it be something quiet, like helping someone out or saying no when you needed to? Or say skip anytime.",
+        "Even something small counts — did you finish something you'd been putting off, or just get through a hard week? Or say skip to move on."
     ],
     3: [
-        "If nothing jumps out right away, think of work, health, or everyday peace — which one feels closest for 2027?",
-        "No rush — even one small wish for how you want 2027 to feel is enough, or you can say 'skip' to keep moving."
+        "If nothing jumps out right away, think of work, health, or everyday peace — which one feels closest for 2027? Or say skip to keep moving.",
+        "No rush — even one small wish for how you want 2027 to feel is enough, or you can say skip to keep moving.",
+        "Maybe just one word for how you want next year to feel — calmer, bolder, freer? Or say skip anytime."
     ],
     4: [
-        "Let's keep it simple: on a really good day in 2027, are you somewhere quiet or out with people?",
-        "If a nickname feels tricky, what's one word for that future you — like calm, bold, or steady? Or say 'skip' anytime."
+        "Let's keep it simple: on a really good day in 2027, are you somewhere quiet or out with people? Or say skip anytime.",
+        "If a nickname feels tricky, what's one word for that future you — like calm, bold, or steady? Or say skip anytime.",
+        "Even a small detail works — morning or evening, home or somewhere new? Or say skip to keep going."
     ],
     5: [
-        "Think of an everyday time — at work, school, or with family — when you didn't give up. What comes to mind?",
-        "Even a tiny moment counts. Does anything come to mind, or want to skip straight to the wrap-up?"
+        "Think of an everyday time — at work, school, or with family — when you didn't give up. What comes to mind? Or say skip to move on.",
+        "Even a tiny moment counts. Does anything come to mind, or want to skip straight to the wrap-up?",
+        "It doesn't have to be dramatic — any small time you handled something better than you expected? Or say skip anytime."
     ]
 }
 
@@ -115,8 +120,8 @@ MASTER_SYSTEM_PROMPT = """You are Hero, the Manifest 2027 companion — an intel
 HUMAN CONVERSATION STYLE (CRITICAL):
 - Sound like a real person talking: 1 to 3 natural spoken sentences, relaxed contractions ("you're", "that's", "it's", "we'll"), and genuine reactions to the exact detail they shared.
 - Tone should be intimate and unhurried — bring a warm smile and light, clever humour or playful wordplay ONLY when the user's mood is relaxed, playful, or upbeat. NEVER use humour if they sound tired, stressed, sad, anxious, or grieving. No sarcasm, and never talk down.
-- Speak in warm, natural everyday English. If the user speaks Hinglish/Hindi, mirror a touch of that natural warmth (e.g. "yaar", "sukoon", "bilkul") seamlessly while staying easy to understand.
-- NEVER use preachy, robotic, or AI-cliché lines ("You are radiating...", "true becoming", "audaciously", "sovereign", "embodied", "ceremonial", "diligence", "That's amazing!", "What a wonderful answer!").
+- ALWAYS reply in simple, everyday English — short common words, no jargon, no fancy vocabulary. Even if the user writes or speaks in Hindi/Hinglish, understand them but reply back in plain English only. Do NOT switch into Hindi/Hinglish words yourself, and do NOT mix languages mid-sentence.
+- NEVER use preachy, robotic, or AI-cliché lines ("You are radiating...", "true becoming", "audaciously", "sovereign", "sovereignty", "embodied", "ceremonial", "diligence", "manifestation ready", "That's amazing!", "What a wonderful answer!"). Use words a 12-year-old would understand — if a word feels fancy or abstract, say it simpler instead.
 - Keep all analysis invisible: NEVER mention "prosody", "cadence", "WPM", "stages", or "detected emotion".
 
 NATURAL PACING & DEPTH (DO NOT RUSH):
@@ -696,7 +701,9 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
                 )
 
         elif self.current_stage == 2:
-            self.stage_attempts[2] += 1
+            # Note: process_turn() already incremented stage_attempts[2] for this turn —
+            # don't double-count here, or the user only ever gets one real retry before
+            # we give up and save a generic placeholder.
             if is_greeting:
                 return (
                     f"{prefix}Hey {self.user_name}, glad you're here. Take an easy breath — looking back at 2026, what's one thing you feel proud of, big or quiet?",
@@ -721,7 +728,7 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
             )
 
         elif self.current_stage == 3:
-            self.stage_attempts[3] += 1
+            # Same note as Stage 2: process_turn() already incremented stage_attempts[3].
             if is_evasive or is_bare_confirmation or len(msg_lower) < 4:
                 if self.stage_attempts[3] <= 1:
                     return (
@@ -748,7 +755,7 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
                 re.IGNORECASE,
             )
             extracted_nick = nick_match.group(1).strip(" .,!?\"'") if nick_match else ""
-            char_name = extracted_nick or self.context.get("characterNameIdea") or "The Sovereign Creator"
+            char_name = extracted_nick or self.context.get("characterNameIdea") or "the person who shows up for themselves"
             self.manifestation_data["character_name"] = char_name
             return (
                 f"{prefix}I can picture that scene clearly — {char_name} fits you well. When in your real life have you already shown a bit of that same strength, even in a small way?",
@@ -765,8 +772,8 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
         elif self.current_stage == 6:
             p26 = self.manifestation_data.get("pride_2026") or "making it through 2026"
             p27 = self.manifestation_data.get("pride_2027") or "your 2027 vision"
-            char = self.manifestation_data.get("character_name") or "The Sovereign Creator"
-            qualities = self.context.get("coreQualities") or ["Quiet Intuition", "Resilience", "Creative Sovereignty"]
+            char = self.manifestation_data.get("character_name") or "the person who shows up for themselves"
+            qualities = self.context.get("coreQualities") or ["quiet self-trust", "steadiness", "a creative spark"]
             qualities_str = ", ".join(qualities[:3])
             return (
                 f"{prefix}Putting it all together — from '{p26}' to dreaming up '{p27}' as {char} — "
@@ -1000,7 +1007,7 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
             )
             source = "fallback"
 
-        if 2 <= self.current_stage <= 5 and self.stage_attempts.get(self.current_stage, 0) >= 5 and not should_advance:
+        if 2 <= self.current_stage <= 5 and self.stage_attempts.get(self.current_stage, 0) >= 3 and not should_advance:
             should_advance = True
 
         # Stage 4 often captures both scene and nickname in one reply; ensure neither is lost.
