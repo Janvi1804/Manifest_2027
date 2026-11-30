@@ -257,6 +257,27 @@ class HeroBrain:
             return ""
         return text[: last_end + 1].strip()
 
+    @staticmethod
+    def _safe_append_line(base: str, addition: str) -> str:
+        """Tack a follow-up sentence (mirror-ready line / next question) onto
+        `base` without ever gluing it onto a mid-word fragment. Guards against
+        the "That's totally fine, we don." bug: when `base` doesn't already
+        end in sentence punctuation, the provider's own token limit (not a
+        finish_reason="length" case we caught earlier) cut it off mid-clause,
+        so blindly stripping ".!?" and appending "{addition}" fuses the
+        addition straight onto a half-written word. Trim back to the last
+        complete sentence first; if there isn't one, drop the broken fragment
+        entirely rather than ship a mid-word non-reply."""
+        if not addition:
+            return base
+        cleaned = base.strip() if base else ""
+        if cleaned and cleaned[-1] not in ".!?":
+            cleaned = HeroBrain._recover_from_truncated_reply(cleaned)
+        cleaned = cleaned.rstrip().rstrip(".!?").strip()
+        if not cleaned:
+            return addition
+        return f"{cleaned}. {addition}".strip()
+
     def _parse_claude_response(self, raw_text: str) -> Tuple[str, Optional[str], Optional[str], Optional[str]]:
         """Parse structured response (tagged text or JSON) cleanly, never leaking metadata tags.
         Returns (reply, captured_field, captured_value, asking_about)."""
@@ -535,7 +556,7 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                 {"role": "user", "content": prompt},
             ],
             "temperature": 0.7,
-            "max_tokens": 420,
+            "max_tokens": 550,
         }
         return "https://api.groq.com/openai/v1/chat/completions", headers, payload
 
@@ -690,7 +711,7 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
         prompt = self._build_llm_prompt(user_msg, emotion_meta, prosody_info, include_system=False)
         gen_cfg: Dict[str, Any] = {
             "temperature": 0.7,
-            "maxOutputTokens": 420,
+            "maxOutputTokens": 550,
         }
         if "lite" not in GEMINI_MODEL.lower():
             gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
@@ -1098,7 +1119,7 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                 # questions in one turn. Let that question stand on its own this turn instead.
                 return hero_response, source
             ready_line = self._enter_mirror_phase()
-            hero_response = f"{hero_response.rstrip().rstrip('.!?')}. {ready_line}" if hero_response else ready_line
+            hero_response = self._safe_append_line(hero_response, ready_line)
             return hero_response, source
 
         next_target = asking_about if asking_about in missing else missing[0]
@@ -1106,7 +1127,7 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
         if not self._already_asks_a_question(hero_response):
             stay_q = self._next_question_for(next_target)
             if stay_q:
-                hero_response = f"{hero_response.rstrip().rstrip('.!?')}. {stay_q}".strip()
+                hero_response = self._safe_append_line(hero_response, stay_q)
 
         return hero_response, source
 

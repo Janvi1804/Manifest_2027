@@ -30,6 +30,38 @@ from brain import HeroBrain
 from config import DEFAULT_VOICE, HINDI_VOICE, FEMALE_VOICE, CEREMONIAL_CLOSE_STATEMENT, USE_VPS_CLAUDE, GROQ_API_KEY, GROQ_WHISPER_MODEL, MIRO_ACCESS_TOKEN
 from miro_service import create_miro_manifestation_board
 
+# Error tracking: fully opt-in via SENTRY_DSN. Without it this is a no-op, so an app with no
+# DSN configured (local dev, or before the team sets one up) behaves exactly as before --
+# this must never become a hard dependency for serving requests.
+SENTRY_DSN = os.environ.get("SENTRY_DSN", "")
+_sentry_enabled = False
+if SENTRY_DSN:
+    try:
+        import sentry_sdk
+        sentry_sdk.init(
+            dsn=SENTRY_DSN,
+            traces_sample_rate=0.1,
+            environment=os.environ.get("VERCEL_ENV", "production"),
+        )
+        _sentry_enabled = True
+    except Exception as e:
+        print(f"[Sentry init failed, continuing without error tracking] {e}")
+
+
+def _report_error(error_type: str, exc: Exception, extra: Optional[Dict[str, Any]] = None) -> None:
+    """Record an error both locally (APP_METRICS, already polled by /api/metrics) and, if
+    SENTRY_DSN is set, send it to Sentry so it alerts instead of only sitting in a
+    maxlen=10 deque that nobody is watching."""
+    APP_METRICS["recent_errors"].append({"type": error_type, "error": str(exc)[:120], "ts": int(time.time())})
+    if _sentry_enabled:
+        try:
+            sentry_sdk.set_tag("error_type", error_type)
+            if extra:
+                sentry_sdk.set_context("error_extra", extra)
+            sentry_sdk.capture_exception(exc)
+        except Exception:
+            pass
+
 _HTTP_SESSION: Optional[aiohttp.ClientSession] = None
 _HTTP_SESSION_LOOP: Optional[asyncio.AbstractEventLoop] = None
 _LIFESPAN_ACTIVE = False
@@ -107,14 +139,20 @@ async def add_security_headers(request: Request, call_next):
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     return response
 
-# In-memory per-IP sliding-window limiter for the costly LLM/TTS endpoints. Note this is
-# per-process state: on serverless it only protects a warm instance against rapid bursts
-# (cold starts get a fresh counter), but it's a real backstop against the kind of scripted
-# curl loop that currently gets unlimited free TTS/LLM calls with no auth at all.
+# Per-IP rate limiter for the costly LLM/TTS endpoints. Backed by Upstash Redis (REST API,
+# no SDK needed) when UPSTASH_REDIS_REST_URL/TOKEN are set, so the counter is shared across
+# serverless instances and survives cold starts. Falls back to the original in-memory
+# sliding window -- per-process only, resets on cold start -- whenever Redis isn't
+# configured or a call to it fails, so this never becomes a hard dependency for the app
+# to serve requests.
 RATE_LIMIT_WINDOW_SEC = 60
 RATE_LIMIT_MAX_REQUESTS = 20
 RATE_LIMITED_PATHS = ("/api/chat", "/api/voice-turn", "/api/tts")
 _rate_limit_hits: Dict[str, deque] = defaultdict(deque)
+
+UPSTASH_REDIS_REST_URL = (os.environ.get("UPSTASH_REDIS_REST_URL") or "").rstrip("/")
+UPSTASH_REDIS_REST_TOKEN = os.environ.get("UPSTASH_REDIS_REST_TOKEN") or ""
+REDIS_RATE_LIMIT_ENABLED = bool(UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN)
 
 
 def _client_ip(request: Request) -> str:
@@ -124,20 +162,64 @@ def _client_ip(request: Request) -> str:
     return request.client.host if request.client else "unknown"
 
 
+def _rate_limit_in_memory(key: str) -> bool:
+    """Returns True if the request is allowed. Pure per-process fallback."""
+    now = time.time()
+    hits = _rate_limit_hits[key]
+    while hits and now - hits[0] > RATE_LIMIT_WINDOW_SEC:
+        hits.popleft()
+    if len(hits) >= RATE_LIMIT_MAX_REQUESTS:
+        return False
+    hits.append(now)
+    return True
+
+
+async def _rate_limit_redis(key: str) -> Optional[bool]:
+    """Returns True/False (allowed/blocked) via Upstash's REST pipeline, or None if Redis is
+    unreachable/misconfigured so the caller falls back to the in-memory limiter. Uses a fixed
+    60s window keyed by the window's start second rather than a true sliding window -- INCR +
+    EXPIRE in one pipelined call keeps this to a single round trip."""
+    if not REDIS_RATE_LIMIT_ENABLED:
+        return None
+    window_key = f"ratelimit:{key}:{int(time.time() // RATE_LIMIT_WINDOW_SEC)}"
+    try:
+        session = await _get_http_session()
+        owns_session = session is None
+        if owns_session:
+            session = aiohttp.ClientSession()
+        try:
+            async with session.post(
+                f"{UPSTASH_REDIS_REST_URL}/pipeline",
+                json=[["INCR", window_key], ["EXPIRE", window_key, str(RATE_LIMIT_WINDOW_SEC + 10)]],
+                headers={"Authorization": f"Bearer {UPSTASH_REDIS_REST_TOKEN}"},
+                timeout=aiohttp.ClientTimeout(total=1.5),
+            ) as resp:
+                if resp.status != 200:
+                    return None
+                results = await resp.json()
+                count = results[0].get("result")
+                if not isinstance(count, int):
+                    return None
+                return count <= RATE_LIMIT_MAX_REQUESTS
+        finally:
+            if owns_session:
+                await session.close()
+    except Exception:
+        return None
+
+
 @app.middleware("http")
 async def rate_limit_costly_endpoints(request: Request, call_next):
     if request.url.path in RATE_LIMITED_PATHS:
         key = f"{_client_ip(request)}:{request.url.path}"
-        now = time.time()
-        hits = _rate_limit_hits[key]
-        while hits and now - hits[0] > RATE_LIMIT_WINDOW_SEC:
-            hits.popleft()
-        if len(hits) >= RATE_LIMIT_MAX_REQUESTS:
+        allowed = await _rate_limit_redis(key)
+        if allowed is None:
+            allowed = _rate_limit_in_memory(key)
+        if not allowed:
             return JSONResponse(
                 {"success": False, "error": "Too many requests. Please slow down and try again shortly."},
                 status_code=429,
             )
-        hits.append(now)
     return await call_next(request)
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
@@ -201,7 +283,7 @@ async def create_miro_board(req: MiroCreateRequest):
         result = await create_miro_manifestation_board(merged_board, token)
         return JSONResponse({"success": True, **result})
     except Exception as e:
-        APP_METRICS["recent_errors"].append({"type": "miro", "error": str(e)[:120], "ts": int(time.time())})
+        _report_error("miro", e)
         return JSONResponse({"success": False, "error": str(e)}, status_code=500)
 
 @app.get("/", response_class=HTMLResponse)
@@ -292,11 +374,18 @@ def _clean_whisper_response(data: Dict[str, Any]) -> str:
             avg_logprob = float(seg.get("avg_logprob", 0.0) or 0.0)
             norm = re.sub(r"[^\w\s']", "", seg_text.lower()).strip()
 
-            # Drop high no-speech or very low-confidence noise segments
-            if no_speech >= 0.55 or avg_logprob <= -1.2:
+            # Drop high no-speech or very low-confidence noise segments. Tightened from
+            # 0.55/-1.2 since background chatter/distant talk was slipping through as
+            # low-but-nonzero confidence "speech".
+            if no_speech >= 0.42 or avg_logprob <= -0.85:
                 continue
             # Drop classic Whisper silence hallucinations ("Thank you.", "I am a very happy person.")
             if norm in _WHISPER_HALLUCINATIONS and (no_speech >= 0.15 or avg_logprob <= -0.45 or idx == len(segments) - 1):
+                continue
+            # Ultra-short one-word fragments ("so", "the", "um") with anything less than
+            # strong confidence are almost always mic bleed/noise, not a real utterance.
+            word_count = len(norm.split())
+            if word_count <= 1 and (no_speech >= 0.25 or avg_logprob <= -0.6):
                 continue
             kept.append(seg_text)
         return " ".join(kept).strip()
@@ -406,7 +495,7 @@ async def synthesize_tts_bytes(text: str, voice_name: str, rate_val: str, pitch_
         return audio_bytes or None
     except Exception as e:
         APP_METRICS["tts_errors"] += 1
-        APP_METRICS["recent_errors"].append({"type": "tts_inline", "error": str(e)[:120], "ts": int(time.time())})
+        _report_error("tts_inline", e)
         print(f"[TTS Inline Error] {e}")
         try:
             fallback = edge_tts.Communicate(text, DEFAULT_VOICE)
@@ -545,7 +634,7 @@ async def process_voice_turn(
     try:
         transcript = await _transcribe_whisper_bytes(audio_bytes, content_type)
     except Exception as e:
-        APP_METRICS["recent_errors"].append({"type": "whisper_voice_turn", "error": str(e)[:120], "ts": int(time.time())})
+        _report_error("whisper_voice_turn", e)
         return JSONResponse({"success": False, "error": str(e)}, status_code=500)
 
     stt_ms = round((time.perf_counter() - t_stt) * 1000, 1)
@@ -596,52 +685,46 @@ async def generate_tts(
             }
         )
     
-    try:
-        is_multilingual = "Multilingual" in (voice_name or "")
-        communicate = (
-            edge_tts.Communicate(text, voice_name)
-            if is_multilingual
-            else edge_tts.Communicate(text, voice_name, rate=rate_val, pitch=pitch_val)
-        )
+    async def _stream_and_cache():
+        """Yield MP3 bytes as Edge-TTS produces them, then cache the full
+        clip once the stream finishes so the next request is a cache hit."""
         chunks = []
-        async for chunk in communicate.stream():
-            if chunk["type"] == "audio":
-                chunks.append(chunk["data"])
-        audio_bytes = b"".join(chunks)
-        if len(audio_bytes) > 0 and len(TTS_CACHE) < 200:
-            TTS_CACHE[cache_key] = audio_bytes
-        
-        return Response(
-            content=audio_bytes,
-            media_type="audio/mpeg",
-            headers={
-                "Content-Length": str(len(audio_bytes)),
-                "Accept-Ranges": "bytes",
-                "Cache-Control": "no-cache",
-                "Content-Disposition": "inline; filename=speech.mp3"
-            }
-        )
-    except Exception as e:
-        print(f"[TTS Stream Error] {e}")
         try:
-            fallback = edge_tts.Communicate(text, voice_name)
-            chunks = []
-            async for chunk in fallback.stream():
+            is_multilingual = "Multilingual" in (voice_name or "")
+            communicate = (
+                edge_tts.Communicate(text, voice_name)
+                if is_multilingual
+                else edge_tts.Communicate(text, voice_name, rate=rate_val, pitch=pitch_val)
+            )
+            async for chunk in communicate.stream():
                 if chunk["type"] == "audio":
                     chunks.append(chunk["data"])
-            fallback_bytes = b"".join(chunks)
-            return Response(
-                content=fallback_bytes,
-                media_type="audio/mpeg",
-                headers={
-                    "Content-Length": str(len(fallback_bytes)),
-                    "Accept-Ranges": "bytes",
-                    "Cache-Control": "no-cache"
-                }
-            )
-        except Exception as e2:
-            print(f"[TTS Fallback Error] {e2}")
-            return JSONResponse({"error": str(e2)}, status_code=500)
+                    yield chunk["data"]
+        except Exception as e:
+            print(f"[TTS Stream Error] {e}")
+            if not chunks:
+                try:
+                    fallback = edge_tts.Communicate(text, voice_name)
+                    async for chunk in fallback.stream():
+                        if chunk["type"] == "audio":
+                            chunks.append(chunk["data"])
+                            yield chunk["data"]
+                except Exception as e2:
+                    print(f"[TTS Fallback Error] {e2}")
+
+        audio_bytes = b"".join(chunks)
+        if audio_bytes and len(TTS_CACHE) < 200:
+            TTS_CACHE[cache_key] = audio_bytes
+
+    return StreamingResponse(
+        _stream_and_cache(),
+        media_type="audio/mpeg",
+        headers={
+            "Cache-Control": "no-cache",
+            "Content-Disposition": "inline; filename=speech.mp3",
+            "X-TTS-Cache": "MISS",
+        }
+    )
 
 def run_app(port: int = 8000, open_browser: bool = False):
     print("=" * 65)

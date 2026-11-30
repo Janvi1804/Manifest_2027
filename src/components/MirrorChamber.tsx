@@ -546,11 +546,21 @@ export default function MirrorChamber() {
       }
 
       isTurnInFlightRef.current = false;
-      appendMessage("hero", data.hero_response, false, data.stage_name || "");
 
+      const stageNameForMsg = data.stage_name || "";
+      let heroMessageShown = false;
+      const showHeroMessage = () => {
+        if (heroMessageShown) return;
+        heroMessageShown = true;
+        appendMessage("hero", data.hero_response, false, stageNameForMsg);
+      };
+
+      // playSpeech fires this the moment audio.onplay happens (with its own
+      // onerror/catch fallback), so the text bubble appears in sync with
+      // the voice instead of 2-4s ahead of it.
       playSpeechRef.current(
         data.hero_response,
-        null,
+        showHeroMessage,
         data.audio_base64 || null
       );
 
@@ -1086,7 +1096,11 @@ export default function MirrorChamber() {
         return;
       const blob = new Blob(audioChunksRef.current, { type: mimeType });
       audioChunksRef.current = [];
-      if (blob.size < 1400) {
+      const rawDurationSec =
+        (Date.now() - whisperRecordingStartRef.current) / 1000;
+      // Too small/short a clip is almost always a noise blip rather than real
+      // speech, even if the VAD briefly latched on — drop it and keep listening.
+      if (blob.size < 1400 || rawDurationSec < 0.3) {
         if (
           isCallActiveRef.current &&
           !isHeroSpeakingRef.current &&
@@ -1097,10 +1111,7 @@ export default function MirrorChamber() {
         }
         return;
       }
-      const durationSec = Math.max(
-        0.5,
-        (Date.now() - whisperRecordingStartRef.current) / 1000
-      );
+      const durationSec = Math.max(0.5, rawDurationSec);
       await sendVoiceTurn(blob, mimeType, durationSec);
     };
 
@@ -1113,6 +1124,16 @@ export default function MirrorChamber() {
     if (!analyser) return;
     const buf = new Uint8Array(analyser.fftSize);
     let speechCandidateStart = 0;
+
+    // Rolling ambient noise floor, sampled only while we're not mid-utterance,
+    // so distant chatter/room hum doesn't get mistaken for the user speaking.
+    // Seeded a little above true silence so a near-silent room doesn't make
+    // the floor (and therefore the speech threshold) collapse to ~0.
+    let ambientRms = 0.015;
+    let ambientSampleCount = 0;
+    const MIN_SPEECH_RMS = 0.038;
+    const AMBIENT_MULTIPLIER = 2.2;
+    const SPEECH_SUSTAIN_MS = 260;
 
     const monitorVolume = () => {
       if (
@@ -1134,10 +1155,17 @@ export default function MirrorChamber() {
         sum += v * v;
       }
       const rms = Math.sqrt(sum / buf.length);
+      const speechThreshold = Math.max(
+        MIN_SPEECH_RMS,
+        ambientRms * AMBIENT_MULTIPLIER
+      );
 
-      if (rms > 0.02) {
+      if (rms > speechThreshold) {
         if (!speechCandidateStart) speechCandidateStart = Date.now();
-        if (!vadHasSpeechRef.current && Date.now() - speechCandidateStart >= 150) {
+        if (
+          !vadHasSpeechRef.current &&
+          Date.now() - speechCandidateStart >= SPEECH_SUSTAIN_MS
+        ) {
           vadHasSpeechRef.current = true;
           idleCheckinSentRef.current = false;
           clearIdleCheckinTimer();
@@ -1150,6 +1178,14 @@ export default function MirrorChamber() {
         }
       } else {
         speechCandidateStart = 0;
+        // Only let quiet frames update the noise floor while we're not
+        // already mid-utterance, otherwise a pause between words would drag
+        // the floor (and threshold) down and make the VAD over-trigger.
+        if (!vadHasSpeechRef.current) {
+          ambientSampleCount += 1;
+          ambientRms +=
+            (rms - ambientRms) / Math.min(ambientSampleCount, 50);
+        }
         if (vadHasSpeechRef.current && !vadSilenceTimerRef.current) {
           vadSilenceTimerRef.current = setTimeout(() => {
             vadSilenceTimerRef.current = null;
