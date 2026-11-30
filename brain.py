@@ -959,11 +959,11 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
             # a name from either source, move on. Worst case we address them as "Friend" for now.
             if adv or self.user_name:
                 self.current_stage = 2
-                if "?" not in hero_response:
+                if not self._already_asks_a_question(hero_response):
                     hero_response = f"{hero_response.rstrip('.!')}. {STAGE_BRIDGE_QUESTIONS[2]}"
             else:
                 self.current_stage = 1
-                if "?" not in hero_response:
+                if not self._already_asks_a_question(hero_response):
                     hero_response = f"{hero_response.rstrip('.!')}. {STAGE_STAY_OPTIONS[1][0]}"
             return hero_response, src_name
         if self.user_name:
@@ -1041,12 +1041,12 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
                 self.is_finished = True
                 if CEREMONIAL_CLOSE_STATEMENT not in hero_response:
                     hero_response = f"{hero_response.rstrip('.!')} — {CEREMONIAL_CLOSE_STATEMENT}"
-            elif self.current_stage < 6 and "?" not in hero_response:
+            elif self.current_stage < 6 and not self._already_asks_a_question(hero_response):
                 bridge_q = STAGE_BRIDGE_QUESTIONS.get(self.current_stage)
                 if bridge_q:
                     hero_response = f"{hero_response.rstrip('.!')}. {bridge_q}"
         else:
-            if self.current_stage < 6 and "?" not in hero_response and (source == "fallback" or len(hero_response.split()) < 10):
+            if self.current_stage < 6 and not self._already_asks_a_question(hero_response) and (source == "fallback" or len(hero_response.split()) < 10):
                 opts = STAGE_STAY_OPTIONS.get(self.current_stage)
                 if opts:
                     stay_q = opts[self.stage_attempts.get(self.current_stage, 0) % len(opts)]
@@ -1225,6 +1225,17 @@ TRANSITION_REASON: <STAY|EXPLORE|ADVANCE|PAUSE|CLOSE>"""
         for pat, rep in replacements:
             s = re.sub(pat, rep, s, flags=re.IGNORECASE)
         return s
+
+    @staticmethod
+    def _already_asks_a_question(text: str) -> bool:
+        """Check if a reply ENDS in a question, not just whether '?' appears anywhere in it.
+        A reply can legitimately contain a stray '?' mid-sentence (e.g. echoing the user's own
+        question back: "Is this real? I get why you'd wonder.") without actually asking the next
+        stage's question itself — treating that as 'already asked' silently drops our own question
+        and stalls the conversation. Checking the ending is a much more reliable signal."""
+        if not text:
+            return False
+        return text.strip().rstrip('"\'').rstrip().endswith("?")
 
     @staticmethod
     def _lower_clause(text: str) -> str:

@@ -36,8 +36,9 @@ const STAGE_FRIENDLY_LABELS: Record<string, string> = {
 const STAGE1_GREETING =
   "Welcome. A few minutes to dream out loud about your 2027. Before we begin, who are we speaking with today?";
 
+// Generic domain vocabulary only, used to help pick the best speech-recognition alternative.
+// Do NOT add a specific person's name here — it biases transcription of every other user's name.
 const STT_DOMAIN_CORPUS = new Set([
-  "janvi",
   "sovereign",
   "calmly",
   "terrace",
@@ -1618,7 +1619,7 @@ export default function MirrorChamber() {
         {/* Stage Stepper (Center Pill) */}
         <div className="hidden lg:flex items-center space-x-4 bg-slate-100/80 border border-slate-200/70 px-4 py-1.5 rounded-full text-xs shadow-inner">
           <div className="flex items-center space-x-2 text-[11px]">
-            <span className="text-slate-500 font-medium">Ceremony:</span>
+            <span className="text-slate-500 font-medium">Step:</span>
             <span className="text-purple-700 font-semibold tracking-tight">
               {STAGE_NAMES[currentStage] || `Stage ${currentStage}`}
             </span>
