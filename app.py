@@ -14,7 +14,7 @@ import json
 import asyncio
 import tempfile
 import webbrowser
-from collections import deque
+from collections import deque, defaultdict
 from typing import Optional, Dict, Any, List
 
 from contextlib import asynccontextmanager
@@ -106,6 +106,39 @@ async def add_security_headers(request: Request, call_next):
     response.headers["X-Frame-Options"] = "SAMEORIGIN"
     response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
     return response
+
+# In-memory per-IP sliding-window limiter for the costly LLM/TTS endpoints. Note this is
+# per-process state: on serverless it only protects a warm instance against rapid bursts
+# (cold starts get a fresh counter), but it's a real backstop against the kind of scripted
+# curl loop that currently gets unlimited free TTS/LLM calls with no auth at all.
+RATE_LIMIT_WINDOW_SEC = 60
+RATE_LIMIT_MAX_REQUESTS = 20
+RATE_LIMITED_PATHS = ("/api/chat", "/api/voice-turn", "/api/tts")
+_rate_limit_hits: Dict[str, deque] = defaultdict(deque)
+
+
+def _client_ip(request: Request) -> str:
+    fwd = request.headers.get("x-forwarded-for")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
+
+
+@app.middleware("http")
+async def rate_limit_costly_endpoints(request: Request, call_next):
+    if request.url.path in RATE_LIMITED_PATHS:
+        key = f"{_client_ip(request)}:{request.url.path}"
+        now = time.time()
+        hits = _rate_limit_hits[key]
+        while hits and now - hits[0] > RATE_LIMIT_WINDOW_SEC:
+            hits.popleft()
+        if len(hits) >= RATE_LIMIT_MAX_REQUESTS:
+            return JSONResponse(
+                {"success": False, "error": "Too many requests. Please slow down and try again shortly."},
+                status_code=429,
+            )
+        hits.append(now)
+    return await call_next(request)
 
 STATIC_DIR = os.path.join(os.path.dirname(__file__), "static")
 if not os.path.exists(STATIC_DIR):

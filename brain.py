@@ -726,7 +726,7 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                 url,
                 json=payload,
                 headers={"Content-Type": "application/json"},
-                timeout=aiohttp.ClientTimeout(total=4.0),
+                timeout=aiohttp.ClientTimeout(total=7.5),
             ) as resp:
                 if resp.status != 200:
                     err_txt = await resp.text()
@@ -1271,14 +1271,20 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
 
     @staticmethod
     def _already_asks_a_question(text: str) -> bool:
-        """Check if a reply ENDS in a question, not just whether '?' appears anywhere in it.
-        A reply can legitimately contain a stray '?' mid-sentence (e.g. echoing the user's own
-        question back: "Is this real? I get why you'd wonder.") without actually asking the next
-        question itself — treating that as 'already asked' silently drops our own question and
-        stalls the conversation. Checking the ending is a much more reliable signal."""
+        """Check if a reply already asks a question near its end, not just whether '?' appears
+        anywhere in it. A reply can legitimately contain a stray '?' mid-sentence (e.g. echoing
+        the user's own question back near the START: "Is this real? I get why you'd wonder.")
+        without actually asking the next question itself -- treating that as 'already asked'
+        silently drops our own question and stalls the conversation. But a strict endswith("?")
+        also misses the common case where the LLM asks its question and then tacks on a short
+        trailing reassurance ("...what happened? Take your time."), which used to let a second,
+        unrelated FIELD_STAY_OPTIONS question get appended on top. Looking for '?' within the
+        last stretch of the reply instead of only its exact last character catches that case
+        while still ignoring an early echoed '?'."""
         if not text:
             return False
-        return text.strip().rstrip('"\'').rstrip().endswith("?")
+        tail = text.strip()[-160:]
+        return "?" in tail
 
     @staticmethod
     def _lower_clause(text: str) -> str:
