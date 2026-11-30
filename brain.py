@@ -1043,9 +1043,14 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
 
         missing = self._missing_fields()
         if not missing:
+            self.last_targeted_field = None
+            if self._already_asks_a_question(hero_response):
+                # The LLM's own reply already asks something (e.g. "...what would you feel
+                # proud of?") -- blindly tacking the mirror-ready line onto it produced two
+                # questions in one turn. Let that question stand on its own this turn instead.
+                return hero_response, source
             ready_line = self._enter_mirror_phase()
             hero_response = f"{hero_response.rstrip().rstrip('.!?')}. {ready_line}" if hero_response else ready_line
-            self.last_targeted_field = None
             return hero_response, source
 
         next_target = asking_about if asking_about in missing else missing[0]
