@@ -830,6 +830,18 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
             )
         )
 
+        # This whole method has no semantic understanding at all -- it's the pure
+        # rule-based path used only when every LLM provider is down. Without this check it
+        # blindly captured whatever the user typed as the answer to whatever field was being
+        # asked about, even when the message was obviously about something else entirely: a
+        # name correction ("call me Kabir instead") got saved as pride_2026, an unrelated
+        # question ("tea or walking?") got saved as pride_2027. Catch those two shapes and
+        # skip the capture instead of saving garbage into the field.
+        is_off_topic_for_capture = bool(
+            re.search(r"\b(?:call me|my name is|actually,? i'?m)\b", msg_lower)
+            or msg_lower.rstrip().endswith("?")
+        )
+
         prefix = "Got you. " if was_interrupted else ""
         hesitation_bridge = "Take an easy breath — no rush at all. " if prosody_meta.get("disfluency_score", 0.0) >= 0.5 else ""
 
@@ -865,6 +877,8 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                         None, None,
                     )
                 return f"{prefix}That's completely okay — you don't need a highlight reel for 2026 to count.", "pride_2026", DEFAULT_PLACEHOLDERS["pride_2026"]
+            if is_off_topic_for_capture:
+                return f"{prefix}Sure thing. Whenever you're ready, what's one thing from 2026 you feel proud of?", None, None
             ack = emotion_ack or "Honestly, that takes real heart. "
             return f"{prefix}{ack}", "pride_2026", user_msg
 
@@ -877,6 +891,8 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                         None, None,
                     )
                 return f"{prefix}Let's keep it simple.", "pride_2027", DEFAULT_PLACEHOLDERS["pride_2027"]
+            if is_off_topic_for_capture:
+                return f"{prefix}Sure thing. Whenever you're ready, what's one thing you'd love to feel proud of by the end of 2027?", None, None
             ack = emotion_ack or "I can really feel how much that matters to you. "
             return f"{prefix}{ack}", "pride_2027", user_msg
 
@@ -885,6 +901,8 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                 if attempts <= 1:
                     return f"{prefix}No rush — just picture one ordinary moment, morning or evening, wherever feels right.", None, None
                 return f"{prefix}That's okay, we can picture something simple.", "movie_scene", DEFAULT_PLACEHOLDERS["movie_scene"]
+            if is_off_topic_for_capture:
+                return f"{prefix}Sure thing. On a really good day in 2027, are you somewhere quiet or out with people?", None, None
             return f"{prefix}I can picture that.", "movie_scene", user_msg
 
         if target_field == "character_name":
@@ -910,6 +928,8 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                         None, None,
                     )
                 return f"{prefix}That's okay — ", "grounding_story", DEFAULT_PLACEHOLDERS["grounding_story"]
+            if is_off_topic_for_capture:
+                return f"{prefix}Sure thing. Think of an everyday time you didn't give up — what comes to mind?", None, None
             return f"{prefix}See? So this is someone you already are — you've already proven you carry that in you.", "grounding_story", user_msg
 
         return f"{prefix}I'm right here with you — tell me a little more.", None, None
