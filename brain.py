@@ -59,33 +59,33 @@ FIELD_GOALS = {
 FIELD_STAY_OPTIONS = {
     "user_name": [
         "Before we jump in, what name should I call you today? Or just say skip if you'd rather dive right in.",
-        "What would you like to be called? Or just say skip if you'd rather dive right in.",
-        "No pressure — just a first name is enough, or say skip to keep going."
+        "What would you like to be called?",
+        "No pressure — just a first name is enough."
     ],
     "pride_2026": [
         "It doesn't have to be huge — maybe a tough week you got through, or a habit you stuck with in 2026? Or say skip anytime.",
-        "No pressure at all. Could it be something quiet, like helping someone out or saying no when you needed to? Or say skip anytime.",
-        "Even something small counts — did you finish something you'd been putting off, or just get through a hard week? Or say skip to move on."
+        "No pressure at all. Could it be something quiet, like helping someone out or saying no when you needed to?",
+        "Even something small counts — did you finish something you'd been putting off, or just get through a hard week?"
     ],
     "pride_2027": [
         "If nothing jumps out right away, think of work, health, or everyday peace — which one feels closest for 2027? Or say skip to keep moving.",
-        "No rush — even one small wish for how you want 2027 to feel is enough, or you can say skip to keep moving.",
-        "Maybe just one word for how you want next year to feel — calmer, bolder, freer? Or say skip anytime."
+        "No rush — even one small wish for how you want 2027 to feel is enough.",
+        "Maybe just one word for how you want next year to feel — calmer, bolder, freer?"
     ],
     "movie_scene": [
         "Let's keep it simple: on a really good day in 2027, are you somewhere quiet or out with people? Or say skip anytime.",
-        "Just picture a normal, really good morning in 2027 — where are you, and what's going on around you? Or say skip anytime.",
-        "Even a small detail works — morning or evening, home or somewhere new? Or say skip to keep going."
+        "Just picture a normal, really good morning in 2027 — where are you, and what's going on around you?",
+        "Even a small detail works — morning or evening, home or somewhere new?"
     ],
     "character_name": [
         "If a nickname feels tricky, what's one word for that future you — like calm, bold, or steady? Or say skip anytime.",
-        "What would you call that version of you — any fun nickname that fits? Or say skip to keep going.",
-        "Even one playful word works for a nickname. Or say skip anytime."
+        "What would you call that version of you — any fun nickname that fits?",
+        "Even one playful word works for a nickname."
     ],
     "grounding_story": [
         "Think of an everyday time — at work, school, or with family — when you didn't give up. What comes to mind? Or say skip to move on.",
-        "Even a tiny moment counts. Does anything come to mind, or want to skip straight to the wrap-up?",
-        "It doesn't have to be dramatic — any small time you handled something better than you expected? Or say skip anytime."
+        "Even a tiny moment counts. Does anything come to mind?",
+        "It doesn't have to be dramatic — any small time you handled something better than you expected?"
     ],
 }
 
@@ -870,7 +870,7 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                 if attempts <= 1:
                     return f"{prefix}Even one playful word works — calm, bold, steady, anything that fits.", None, None
                 return f"{prefix}", "character_name", self.context.get("characterNameIdea") or DEFAULT_PLACEHOLDERS["character_name"]
-            char_name = extracted_nick or user_msg.strip()[:30] or DEFAULT_PLACEHOLDERS["character_name"]
+            char_name = extracted_nick or DEFAULT_PLACEHOLDERS["character_name"]
             return f"{prefix}{char_name} fits you well.", "character_name", char_name
 
         if target_field == "grounding_story":
@@ -1340,7 +1340,7 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
         if p27 and p26:
             personal_quote = (
                 f"{name}, the strength you showed in 2026 ({p26_c}) "
-                f"is already shaping your 2027 of {p27_c} — one steady day at a time."
+                f"is already carrying you toward 2027 — {p27_c} — one steady day at a time."
             )
         elif p27:
             personal_quote = (
