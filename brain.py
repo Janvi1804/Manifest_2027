@@ -241,6 +241,22 @@ class HeroBrain:
 
         return candidate.title()
 
+    @staticmethod
+    def _recover_from_truncated_reply(raw_text: str) -> str:
+        """Called only when the provider itself reports the generation was cut off by the
+        token limit (finish_reason "length" / "MAX_TOKENS"). Both the max_tokens budgets are
+        generous, but an occasional long reply still gets cut mid-sentence or mid-word (e.g.
+        "...is no." or "But here, we'."), and that raw fragment used to get sent straight to
+        the user, sometimes with another question glued onto the end of it. Trim back to the
+        last complete sentence instead so a half-written clause never reaches the user; if
+        there's no complete sentence at all, return empty so the caller's normal
+        fallback/other-provider path kicks in instead of a one-word non-reply."""
+        text = raw_text.strip()
+        last_end = max(text.rfind("."), text.rfind("!"), text.rfind("?"))
+        if last_end == -1:
+            return ""
+        return text[: last_end + 1].strip()
+
     def _parse_claude_response(self, raw_text: str) -> Tuple[str, Optional[str], Optional[str], Optional[str]]:
         """Parse structured response (tagged text or JSON) cleanly, never leaking metadata tags.
         Returns (reply, captured_field, captured_value, asking_about)."""
@@ -519,7 +535,7 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                 {"role": "user", "content": prompt},
             ],
             "temperature": 0.7,
-            "max_tokens": 320,
+            "max_tokens": 420,
         }
         return "https://api.groq.com/openai/v1/chat/completions", headers, payload
 
@@ -537,7 +553,10 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
             req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers)
             with urllib.request.urlopen(req, timeout=3.0) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-                reply_text = data["choices"][0]["message"]["content"].strip()
+                choice = data["choices"][0]
+                reply_text = choice["message"]["content"].strip()
+                if choice.get("finish_reason") == "length":
+                    reply_text = self._recover_from_truncated_reply(reply_text)
                 if reply_text:
                     parsed = self._parse_claude_response(reply_text)
                     print(f"\n[⚡ Groq {GROQ_LLM_MODEL}] Spoken: '{parsed[0][:60]}...' | Asking: {parsed[3]}")
@@ -570,7 +589,10 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                     err_txt = await resp.text()
                     raise RuntimeError(f"Groq HTTP {resp.status}: {err_txt[:120]}")
                 data = await resp.json()
-                reply_text = data["choices"][0]["message"]["content"].strip()
+                choice = data["choices"][0]
+                reply_text = choice["message"]["content"].strip()
+                if choice.get("finish_reason") == "length":
+                    reply_text = self._recover_from_truncated_reply(reply_text)
                 if reply_text:
                     parsed = self._parse_claude_response(reply_text)
                     print(f"\n[⚡ Groq Async {GROQ_LLM_MODEL}] Spoken: '{parsed[0][:60]}...' | Asking: {parsed[3]}")
@@ -668,7 +690,7 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
         prompt = self._build_llm_prompt(user_msg, emotion_meta, prosody_info, include_system=False)
         gen_cfg: Dict[str, Any] = {
             "temperature": 0.7,
-            "maxOutputTokens": 320,
+            "maxOutputTokens": 420,
         }
         if "lite" not in GEMINI_MODEL.lower():
             gen_cfg["thinkingConfig"] = {"thinkingBudget": 0}
@@ -698,7 +720,10 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
             )
             with urllib.request.urlopen(req, timeout=5.5) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-                reply_text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                candidate = data["candidates"][0]
+                reply_text = candidate["content"]["parts"][0]["text"].strip()
+                if candidate.get("finishReason") == "MAX_TOKENS":
+                    reply_text = self._recover_from_truncated_reply(reply_text)
                 if reply_text:
                     parsed = self._parse_claude_response(reply_text)
                     print(f"\n[⚡ Gemini {GEMINI_MODEL}] Spoken: '{parsed[0][:60]}...' | Asking: {parsed[3]}")
@@ -732,7 +757,10 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                     err_txt = await resp.text()
                     raise RuntimeError(f"Gemini HTTP {resp.status}: {err_txt[:150]}")
                 data = await resp.json()
-                reply_text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                candidate = data["candidates"][0]
+                reply_text = candidate["content"]["parts"][0]["text"].strip()
+                if candidate.get("finishReason") == "MAX_TOKENS":
+                    reply_text = self._recover_from_truncated_reply(reply_text)
                 if reply_text:
                     parsed = self._parse_claude_response(reply_text)
                     print(f"\n[⚡ Gemini Async {GEMINI_MODEL}] Spoken: '{parsed[0][:60]}...' | Asking: {parsed[3]}")
@@ -1299,14 +1327,39 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
             return text[0].lower() + text[1:]
         return text
 
+    DECLINED_VALUES = {
+        "nothing", "none", "n/a", "na", "idk", "i don't know", "i dont know",
+        "not sure", "no", "nope", "skip", "skipped", "pass", "whatever",
+    }
+
+    @classmethod
+    def _value_or_placeholder(cls, field: str, value: str) -> str:
+        """A vague/declined answer ("nothing", "idk", "skipped"...) can still end up stored as
+        a field's raw value -- the LLM's own CAPTURED_VALUE sometimes echoes it verbatim rather
+        than leaving the field empty. Used raw, that produces nonsense in the Mirror text, e.g.
+        "What I carried through in 2026 (nothing) is living proof I don't quit." Swap it for the
+        same generic placeholder _force_skip's fill_placeholder path already uses, so the
+        sentence always reads like a real (if generic) statement instead of echoing a refusal."""
+        if value.strip().lower() in cls.DECLINED_VALUES:
+            return DEFAULT_PLACEHOLDERS.get(field, "")
+        return value
+
     def _enrich_manifestation_board(self, emotion_meta: Dict[str, Any]) -> None:
         """Populate personalized affirmations, quote, and vision themes from questionnaire & conversation."""
         name = self.user_name or "Friend"
-        p26 = self._clean_first_person(self.manifestation_data.get("pride_2026") or "")
-        p27 = self._clean_first_person(self.manifestation_data.get("pride_2027") or "")
+        p26 = self._value_or_placeholder(
+            "pride_2026", self._clean_first_person(self.manifestation_data.get("pride_2026") or "")
+        )
+        p27 = self._value_or_placeholder(
+            "pride_2027", self._clean_first_person(self.manifestation_data.get("pride_2027") or "")
+        )
         char_name = (self.manifestation_data.get("character_name") or "").strip()
-        grounding = self._clean_first_person(self.manifestation_data.get("grounding_story") or "")
-        scene = self._clean_first_person(self.manifestation_data.get("movie_scene") or "")
+        grounding = self._value_or_placeholder(
+            "grounding_story", self._clean_first_person(self.manifestation_data.get("grounding_story") or "")
+        )
+        scene = self._value_or_placeholder(
+            "movie_scene", self._clean_first_person(self.manifestation_data.get("movie_scene") or "")
+        )
         blockers = self._clean_first_person(self.manifestation_data.get("blockers") or "")
         mood = (self.context.get("current_mood") or "").strip()
         em_label = (emotion_meta.get("label") or "Grounded").lower()

@@ -59,6 +59,17 @@ body {
   flex-shrink: 0;
 }
 
+/* The 34vh clamp above barely shrinks the orb on a tall-but-narrow phone portrait
+   viewport (e.g. 390x844 -- 34vh there is still ~287px), since it only reacts to height.
+   On narrow screens, size off the smaller of width/height instead so the orb actually
+   gets small enough to leave room for the controls pill underneath it. */
+@media (max-width: 480px) {
+  .mirror-core-container {
+    width: clamp(160px, min(50vw, 30vh), 240px);
+    height: clamp(160px, min(50vw, 30vh), 240px);
+  }
+}
+
 /* Ethereal Outer Aurora Halo */
 .aurora-halo {
   position: absolute;
