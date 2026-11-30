@@ -70,111 +70,10 @@ def _report_error(error_type: str, exc: Exception, extra: Optional[Dict[str, Any
 _HTTP_SESSION: Optional[aiohttp.ClientSession] = None
 _HTTP_SESSION_LOOP: Optional[asyncio.AbstractEventLoop] = None
 _LIFESPAN_ACTIVE = False
-_PIPER_VOICES: Dict[str, Any] = {}
-_PIPER_LOCK: Optional[asyncio.Lock] = None
-_PIPER_DISABLED = False
-
-_PIPER_VOICE_URLS = {
-    "ryan": (
-        "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx",
-        "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/ryan/medium/en_US-ryan-medium.onnx.json",
-    ),
-    "amy": (
-        "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx",
-        "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/amy/medium/en_US-amy-medium.onnx.json",
-    ),
-}
-
-
-def _map_to_piper_voice_key(voice_name: str) -> str:
-    v = (voice_name or "").lower()
-    if any(k in v for k in ("ava", "neerja", "aria", "jenny", "female", "amy", "af_", "bf_")):
-        return "amy"
-    return "ryan"
-
-
-async def _download_file(url: str, dest_path: str) -> None:
-    tmp_path = f"{dest_path}.part"
-    session = await _get_http_session()
-    owns_session = session is None
-    if owns_session:
-        session = aiohttp.ClientSession()
-    try:
-        async with session.get(url, timeout=aiohttp.ClientTimeout(total=45.0, connect=8.0), allow_redirects=True) as resp:
-            if resp.status != 200:
-                raise RuntimeError(f"Download failed HTTP {resp.status} for {url}")
-            with open(tmp_path, "wb") as f:
-                async for chunk in resp.content.iter_chunked(65536):
-                    if chunk:
-                        f.write(chunk)
-        os.replace(tmp_path, dest_path)
-    finally:
-        if os.path.exists(tmp_path):
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
-        if owns_session:
-            await session.close()
-
-
-async def _get_piper_voice(voice_key: str = "ryan"):
-    """Lazy-load Piper TTS ONNX voice in /tmp/piper (fast CPU synthesis, 0 rate limits)."""
-    global _PIPER_LOCK, _PIPER_DISABLED
-    if voice_key in _PIPER_VOICES:
-        return _PIPER_VOICES[voice_key]
-    if _PIPER_DISABLED:
-        return None
-    if _PIPER_LOCK is None:
-        _PIPER_LOCK = asyncio.Lock()
-    async with _PIPER_LOCK:
-        if voice_key in _PIPER_VOICES:
-            return _PIPER_VOICES[voice_key]
-        if _PIPER_DISABLED:
-            return None
-        try:
-            from piper import PiperVoice
-            onnx_url, json_url = _PIPER_VOICE_URLS.get(voice_key, _PIPER_VOICE_URLS["ryan"])
-            cache_dir = os.path.join(tempfile.gettempdir(), "piper_voices")
-            os.makedirs(cache_dir, exist_ok=True)
-            onnx_path = os.path.join(cache_dir, f"{voice_key}.onnx")
-            json_path = os.path.join(cache_dir, f"{voice_key}.onnx.json")
-            if not os.path.exists(onnx_path):
-                await _download_file(onnx_url, onnx_path)
-            if not os.path.exists(json_path):
-                await _download_file(json_url, json_path)
-            voice_obj = await asyncio.to_thread(PiperVoice.load, onnx_path)
-            _PIPER_VOICES[voice_key] = voice_obj
-            return voice_obj
-        except Exception as e:
-            print(f"[Piper TTS Init Fallback] {e}")
-            _PIPER_DISABLED = True
-            return None
-
-
-async def _synthesize_piper_wav(text: str, voice_name: str) -> Optional[bytes]:
-    """Synthesize WAV bytes via Piper TTS in a worker thread."""
-    import wave
-    key = _map_to_piper_voice_key(voice_name)
-    voice_obj = await _get_piper_voice(key)
-    if voice_obj is None:
-        return None
-
-    def _run():
-        buf = io.BytesIO()
-        with wave.open(buf, "wb") as wf:
-            voice_obj.synthesize(text.strip(), wf)
-        return buf.getvalue()
-
-    return await asyncio.to_thread(_run)
 
 
 async def _prewarm_tts_cache():
-    """Pre-warm Piper default voice & common phrases in background without blocking startup."""
-    try:
-        await _get_piper_voice("ryan")
-    except Exception:
-        pass
+    """Pre-warm common Stage 1 & Stage 7 TTS phrases in background without blocking startup."""
     phrases = [
         (
             "Hey, welcome! Let's take a few easy minutes to dream a little about your 2027 — no pressure at all. Before we start, what name should I call you?",
@@ -413,7 +312,7 @@ async def health_check():
         "checks": {
             "vps_claude_enabled": USE_VPS_CLAUDE,
             "groq_configured": bool(GROQ_API_KEY),
-            "tts_provider": "piper",
+            "tts_provider": "kokoro" if KOKORO_API_URL else ("groq-orpheus" if GROQ_API_KEY else "edge-tts"),
             "kokoro_configured": bool(KOKORO_API_URL),
             "active_sessions": len(SESSION_STORE),
             "tts_cache_size": len(TTS_CACHE),
@@ -845,7 +744,7 @@ async def generate_tts(
     voice_name = voice or DEFAULT_VOICE
     rate_val = rate or "+0%"
     pitch_val = pitch or "+0Hz"
-    provider_tag = "piper"
+    provider_tag = "kokoro" if KOKORO_API_URL else ("groq-orpheus" if GROQ_API_KEY else "edge")
     
     cache_key = f"{provider_tag}_{voice_name}_{rate_val}_{pitch_val}_{text.strip()}"
     if cache_key in TTS_CACHE:
@@ -862,26 +761,6 @@ async def generate_tts(
                 "X-TTS-Provider": provider_tag,
             }
         )
-
-    if not _PIPER_DISABLED:
-        try:
-            piper_wav = await asyncio.wait_for(_synthesize_piper_wav(text, voice_name), timeout=8.0)
-            if piper_wav and len(piper_wav) > 200:
-                if len(TTS_CACHE) < 200:
-                    TTS_CACHE[cache_key] = piper_wav
-                return Response(
-                    content=piper_wav,
-                    media_type="audio/wav",
-                    headers={
-                        "Content-Length": str(len(piper_wav)),
-                        "Accept-Ranges": "bytes",
-                        "Cache-Control": "no-cache",
-                        "X-TTS-Cache": "MISS",
-                        "X-TTS-Provider": "piper",
-                    },
-                )
-        except Exception as pe:
-            print(f"[Piper TTS Fallback] {pe}")
 
     if not KOKORO_API_URL and GROQ_API_KEY:
         wav_bytes = await _synthesize_groq_orpheus_wav(text, voice_name)
