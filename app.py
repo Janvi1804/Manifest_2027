@@ -405,7 +405,7 @@ def _clean_whisper_response(data: Dict[str, Any]) -> str:
     return raw_text
 
 
-async def _transcribe_whisper_bytes(audio_bytes: bytes, content_type: str = "audio/webm") -> str:
+async def _transcribe_whisper_bytes(audio_bytes: bytes, content_type: str = "audio/webm", user_name: str = "") -> str:
     """Transcribe raw audio bytes via Groq whisper-large-v3-turbo with persistent keep-alive pooling."""
     if not GROQ_API_KEY or not audio_bytes or len(audio_bytes) < 800:
         return ""
@@ -416,9 +416,13 @@ async def _transcribe_whisper_bytes(audio_bytes: bytes, content_type: str = "aud
     form.add_field("language", "en")
     form.add_field("temperature", "0")
     form.add_field("response_format", "verbose_json")
-    # Generic domain-context hint only — do NOT bias toward any specific person's name here,
-    # since that skews Whisper's transcription of other users' names.
-    form.add_field("prompt", "Manifest 2027, a calm conversation about personal goals and milestones.")
+    clean_name = re.sub(r"[^A-Za-z\s'-]", "", (user_name or "")).strip()[:40]
+    prompt_hint = (
+        f"Manifest 2027, a calm conversation with {clean_name} about personal goals, nicknames, and milestones."
+        if clean_name
+        else "Manifest 2027, a calm conversation about personal goals and milestones."
+    )
+    form.add_field("prompt", prompt_hint)
 
     session = await _get_http_session()
     owns_session = session is None
@@ -442,7 +446,7 @@ async def _transcribe_whisper_bytes(audio_bytes: bytes, content_type: str = "aud
 
 
 @app.post("/api/stt")
-async def transcribe_whisper(request: Request):
+async def transcribe_whisper(request: Request, user_name: Optional[str] = ""):
     """Transcribe recorded browser audio via Groq Whisper API (supports Indian English & Hinglish)."""
     if not GROQ_API_KEY:
         return JSONResponse({"success": False, "error": "GROQ_API_KEY not configured"}, status_code=503)
@@ -453,7 +457,7 @@ async def transcribe_whisper(request: Request):
 
     content_type = request.headers.get("content-type", "audio/webm")
     try:
-        text = await _transcribe_whisper_bytes(audio_bytes, content_type)
+        text = await _transcribe_whisper_bytes(audio_bytes, content_type, user_name=user_name or "")
         return JSONResponse({"success": True, "text": text})
     except Exception as e:
         print(f"[Whisper STT Error] {e}")

@@ -735,7 +735,10 @@ export default function MirrorChamber() {
       updateStatus("Listening & transcribing...", "cyan");
 
       try {
-        const sttResp = await fetch("/api/stt", {
+        const sttUrl = contextRef.current.user_name
+          ? `/api/stt?user_name=${encodeURIComponent(contextRef.current.user_name)}`
+          : "/api/stt";
+        const sttResp = await fetch(sttUrl, {
           method: "POST",
           headers: { "Content-Type": mimeType },
           body: audioBlob,
