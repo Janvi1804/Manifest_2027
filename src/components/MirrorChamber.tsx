@@ -1,8 +1,6 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import PreCallQuestionnaire from "@/components/PreCallQuestionnaire";
-import VisionBoard from "@/components/VisionBoard";
 import type {
   CeremonyContext,
   ChatMessage,
@@ -170,7 +168,7 @@ export default function MirrorChamber() {
   const [isHeroSpeaking, setIsHeroSpeaking] = useState(false);
   const [isCeremonyFinished, setIsCeremonyFinished] = useState(false);
   const [currentStage, setCurrentStage] = useState(1);
-  const [selectedVoice, setSelectedVoice] = useState("en-US-AndrewNeural");
+  const [selectedVoice, setSelectedVoice] = useState("en-US-AvaNeural");
   const [coreState, setCoreState] = useState<CoreState>("core-idle");
   const [statusLabel, setStatusLabel] = useState("Ready to Begin Ceremony");
   const [statusColor, setStatusColor] = useState<StatusColor>("cyan");
@@ -180,7 +178,7 @@ export default function MirrorChamber() {
   const [boardData, setBoardData] = useState<ManifestationBoardData>({});
   const [activeTab, setActiveTab] = useState<"call" | "board">("call");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [showWelcomeIntro, setShowWelcomeIntro] = useState(true);
+  const [showWelcomeIntro, setShowWelcomeIntro] = useState(false);
   const [chatText, setChatText] = useState("");
   const [chatPlaceholder, setChatPlaceholder] = useState(
     "Type a thought or speak freely..."
@@ -210,7 +208,7 @@ export default function MirrorChamber() {
     isManualText: boolean;
   } | null>(null);
   const currentStageRef = useRef(1);
-  const selectedVoiceRef = useRef("en-US-AndrewNeural");
+  const selectedVoiceRef = useRef("en-US-AvaNeural");
   const currentVoiceRateRef = useRef("+0%");
   const currentVoicePitchRef = useRef("+0Hz");
   const currentSessionIdRef = useRef<string>("");
@@ -1675,7 +1673,7 @@ export default function MirrorChamber() {
   };
 
   const handleVoiceSelectChange = (newVoice: string) => {
-    const voice = newVoice || "en-US-AndrewNeural";
+    const voice = newVoice || "en-US-AvaNeural";
     selectedVoiceRef.current = voice;
     setSelectedVoice(voice);
     if (preloadedGreetingBlobUrlRef.current) {
@@ -1995,33 +1993,14 @@ export default function MirrorChamber() {
           </div>
         </section>
 
-        {/* RIGHT: THE LIVING REFLECTION STREAM & MANIFESTATION BOARD */}
+        {/* RIGHT: THE LIVING REFLECTION STREAM */}
         <section className="w-full md:w-[52%] lg:w-[55%] min-h-0 flex flex-col justify-between glass-card rounded-3xl overflow-hidden shadow-xl border border-white/80">
           {(isCallActive || isSessionPaused || messages.length > 0 || isCeremonyFinished) && (
             <div className="px-5 pt-3.5 pb-2 border-b border-slate-200/60 bg-white/60 flex items-center justify-between shrink-0">
               <div className="inline-flex bg-slate-100/90 p-1 rounded-xl border border-slate-200/70">
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("call")}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    activeTab === "call"
-                      ? "bg-white text-slate-800 shadow-xs"
-                      : "text-slate-500 hover:text-slate-700"
-                  }`}
-                >
+                <span className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-white text-slate-800 shadow-xs">
                   💬 Mirror Call
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("board")}
-                  className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
-                    activeTab === "board"
-                      ? "bg-white text-purple-700 shadow-xs"
-                      : "text-slate-500 hover:text-purple-700"
-                  }`}
-                >
-                  ✦ Manifestation Board
-                </button>
+                </span>
               </div>
               {context.user_name && (
                 <span className="text-[11px] font-semibold text-slate-500 hidden sm:inline">
@@ -2035,23 +2014,18 @@ export default function MirrorChamber() {
             ref={dialogueContainerRef}
             className="flex-1 min-h-0 overflow-y-auto p-5 md:p-6 space-y-4"
           >
-            {activeTab === "board" ? (
-              <VisionBoard
-                board={boardData}
-                userName={context.user_name}
-                currentStage={currentStage}
-                sessionId={sessionId}
-                onBackToCall={() => setActiveTab("call")}
-              />
-            ) : (
-              <>
-            {showWelcomeIntro && (
-              <PreCallQuestionnaire
-                initialContext={context}
-                onSubmitAndStart={(submittedCtx) => {
-                  startCall(submittedCtx);
-                }}
-              />
+            {messages.length === 0 && !showWelcomeIntro && (
+              <div className="h-full min-h-[220px] flex flex-col items-center justify-center text-center px-6 py-10 space-y-2">
+                <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-500/15 to-purple-500/15 border border-cyan-200/60 flex items-center justify-center text-lg">
+                  ✨
+                </div>
+                <p className="font-outfit text-sm font-bold text-slate-800">
+                  Hero is ready to listen
+                </p>
+                <p className="text-xs text-slate-500 max-w-xs leading-relaxed">
+                  Click <span className="font-semibold text-slate-700">Start Voice Mirror</span> or type a message below to begin.
+                </p>
+              </div>
             )}
 
             {messages.map((msg) =>
@@ -2100,28 +2074,6 @@ export default function MirrorChamber() {
                   </div>
                 </div>
               )
-            )}
-
-            {isCeremonyFinished && (
-              <div className="bg-gradient-to-r from-purple-500/10 via-blue-500/10 to-cyan-500/10 border border-purple-200 rounded-2xl p-4 flex items-center justify-between gap-3">
-                <div>
-                  <p className="font-outfit text-xs font-bold text-slate-800">
-                    ✦ Your 2027 Manifestation Board is Ready
-                  </p>
-                  <p className="text-[11px] text-slate-600">
-                    Includes your vision images, personal affirmations &amp; quote.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab("board")}
-                  className="bg-gradient-to-r from-cyan-500 to-purple-600 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-sm hover:opacity-95 transition cursor-pointer shrink-0"
-                >
-                  Open Board
-                </button>
-              </div>
-            )}
-              </>
             )}
           </div>
 
