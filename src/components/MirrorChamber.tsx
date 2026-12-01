@@ -1442,21 +1442,15 @@ export default function MirrorChamber() {
           }
         };
 
+        const safetyTimeoutMs = Math.min(40000, Math.max(15000, text.length * 95));
         audio.onended = finishHeroTurn;
         audioSafetyTimerRef.current = setTimeout(() => {
           if (isHeroSpeakingRef.current) {
             finishHeroTurn();
           }
-        }, 45000);
+        }, safetyTimeoutMs);
 
-        audio.onerror = () => {
-          revealMessage();
-          isHeroSpeakingRef.current = false;
-          setIsHeroSpeaking(false);
-          isTurnInFlightRef.current = false;
-          setCoreState("core-listening");
-          if (isCallActiveRef.current) startRecognitionSafe();
-        };
+        audio.onerror = finishHeroTurn;
 
         await audio.play();
       } catch {
@@ -1464,8 +1458,18 @@ export default function MirrorChamber() {
         isHeroSpeakingRef.current = false;
         setIsHeroSpeaking(false);
         isTurnInFlightRef.current = false;
-        setCoreState("core-listening");
-        if (isCallActiveRef.current) startRecognitionSafe();
+        if (isCallActiveRef.current) {
+          setCoreState("core-listening");
+          updateStatus("Hero is listening... (Speak freely)", "emerald");
+          if (whisperEnabledRef.current) {
+            startWhisperListening();
+          } else {
+            startRecognitionSafe();
+          }
+        } else {
+          setCoreState("core-idle");
+          updateStatus("Ready", "slate");
+        }
       }
     },
     [
