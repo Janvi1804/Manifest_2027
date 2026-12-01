@@ -160,6 +160,18 @@ function cleanSttTranscript(text: string): string {
     .trim();
 }
 
+function splitIntoSpeechChunks(text: string): string[] {
+  const clean = text.trim();
+  if (clean.length <= 95) return [clean];
+  // Split after the first sentence boundary so Hero starts speaking faster
+  // while remaining sentences prefetch in parallel.
+  const match = clean.match(/^(.{20,}?[.!?])\s+(.{15,})$/);
+  if (!match) return [clean];
+  return [match[1].trim(), match[2].trim()];
+}
+
+const FILLER_PHRASES = ["Hmm...", "Right...", "Mhm..."];
+
 export default function MirrorChamber() {
   // UI State
   const [isCallActive, setIsCallActive] = useState(false);
@@ -247,6 +259,9 @@ export default function MirrorChamber() {
   const whisperRecordingStartRef = useRef(0);
   const idleCheckinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const idleCheckinSentRef = useRef(false);
+  const speechPlaybackTokenRef = useRef(0);
+  const fillerBlobUrlsRef = useRef<string[]>([]);
+  const fillerAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const dialogueContainerRef = useRef<HTMLDivElement | null>(null);
   const boardDataRef = useRef<ManifestationBoardData>(boardData);
@@ -323,9 +338,17 @@ export default function MirrorChamber() {
   }, []);
 
   const stopAudio = useCallback(() => {
+    speechPlaybackTokenRef.current += 1;
     if (audioSafetyTimerRef.current) {
       clearTimeout(audioSafetyTimerRef.current);
       audioSafetyTimerRef.current = null;
+    }
+    if (fillerAudioRef.current) {
+      try {
+        fillerAudioRef.current.pause();
+        fillerAudioRef.current.currentTime = 0;
+      } catch {}
+      fillerAudioRef.current = null;
     }
     if (currentAudioRef.current) {
       currentAudioRef.current.pause();
@@ -407,6 +430,60 @@ export default function MirrorChamber() {
     }
   }, []);
 
+  const preloadFillers = useCallback(async () => {
+    for (const url of fillerBlobUrlsRef.current) {
+      try {
+        URL.revokeObjectURL(url);
+      } catch {}
+    }
+    fillerBlobUrlsRef.current = [];
+    const voice = selectedVoiceRef.current;
+    const urls = await Promise.all(
+      FILLER_PHRASES.map(async (phrase) => {
+        try {
+          const resp = await fetch(
+            `/api/tts?text=${encodeURIComponent(phrase)}&voice=${encodeURIComponent(
+              voice
+            )}&rate=${encodeURIComponent("+0%")}&pitch=${encodeURIComponent("+0Hz")}`
+          );
+          if (!resp.ok) return null;
+          const blob = await resp.blob();
+          return URL.createObjectURL(blob);
+        } catch {
+          return null;
+        }
+      })
+    );
+    fillerBlobUrlsRef.current = urls.filter((u): u is string => Boolean(u));
+  }, []);
+
+  const playSubtleFiller = useCallback(() => {
+    if (
+      !isCallActiveRef.current ||
+      isHeroSpeakingRef.current ||
+      isMutedRef.current ||
+      fillerBlobUrlsRef.current.length === 0
+    ) {
+      return;
+    }
+    const pool = fillerBlobUrlsRef.current;
+    const url = pool[Math.floor(Math.random() * pool.length)];
+    try {
+      if (fillerAudioRef.current) {
+        fillerAudioRef.current.pause();
+      }
+      const filler = new Audio(url);
+      filler.volume = 0.55;
+      fillerAudioRef.current = filler;
+      filler.onended = () => {
+        if (fillerAudioRef.current === filler) {
+          fillerAudioRef.current = null;
+        }
+      };
+      filler.play().catch(() => {});
+    } catch {}
+  }, []);
+
   useEffect(() => {
     if (!currentSessionIdRef.current) {
       const nextId = createSessionId();
@@ -414,6 +491,7 @@ export default function MirrorChamber() {
       setSessionId(nextId);
     }
     preloadStage1Greeting();
+    preloadFillers();
     fetch("/api/stt/status")
       .then((r) => r.json())
       .then((d) => {
@@ -431,8 +509,14 @@ export default function MirrorChamber() {
           URL.revokeObjectURL(preloadedGreetingBlobUrlRef.current);
         } catch {}
       }
+      for (const url of fillerBlobUrlsRef.current) {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {}
+      }
+      fillerBlobUrlsRef.current = [];
     };
-  }, [preloadStage1Greeting, stopAudio, stopWhisperStream]);
+  }, [preloadFillers, preloadStage1Greeting, stopAudio, stopWhisperStream]);
 
   // Forward declarations via refs so mutual recursion between STT, playSpeech, sendTurn stays clean
   const initSpeechRecognitionRef = useRef<() => void>(() => {});
@@ -690,6 +774,9 @@ export default function MirrorChamber() {
 
       if (userMessage) {
         appendMessage("user", userMessage, wasInterrupted);
+        if (!isManualText && userMessage.trim().split(/\s+/).length >= 6) {
+          playSubtleFiller();
+        }
       }
 
       setCoreState("core-idle");
@@ -698,7 +785,7 @@ export default function MirrorChamber() {
 
       await performTurnRequest(userMessage, wasInterrupted, durationSec, isManualText);
     },
-    [appendMessage, performTurnRequest, stopRecognitionSafe, updateStatus]
+    [appendMessage, performTurnRequest, playSubtleFiller, stopRecognitionSafe, updateStatus]
   );
 
   // Manual recovery path for when performTurnRequest exhausts its automatic retries.
@@ -810,9 +897,19 @@ export default function MirrorChamber() {
         await ctx.resume();
       }
       const source = ctx.createMediaStreamSource(stream);
+      // Bandpass human-voice frequencies (100Hz-3400Hz) before VAD so AC hum,
+      // fan rumble, and desk thuds don't trigger false recordings.
+      const highpass = ctx.createBiquadFilter();
+      highpass.type = "highpass";
+      highpass.frequency.value = 100;
+      const lowpass = ctx.createBiquadFilter();
+      lowpass.type = "lowpass";
+      lowpass.frequency.value = 3400;
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 1024;
-      source.connect(analyser);
+      source.connect(highpass);
+      highpass.connect(lowpass);
+      lowpass.connect(analyser);
       ctx._analyser = analyser;
       vadAudioCtxRef.current = ctx;
       return true;
@@ -1097,7 +1194,7 @@ export default function MirrorChamber() {
         (Date.now() - whisperRecordingStartRef.current) / 1000;
       // Too small/short a clip is almost always a noise blip rather than real
       // speech, even if the VAD briefly latched on — drop it and keep listening.
-      if (blob.size < 900 || rawDurationSec < 0.25) {
+      if (blob.size < 2000 || rawDurationSec < 0.28) {
         if (
           isCallActiveRef.current &&
           !isHeroSpeakingRef.current &&
@@ -1184,6 +1281,10 @@ export default function MirrorChamber() {
             (rms - ambientRms) / Math.min(ambientSampleCount, 50);
         }
         if (vadHasSpeechRef.current && !vadSilenceTimerRef.current) {
+          const spokenMs = Date.now() - utteranceStartTimeRef.current;
+          // Short answers ("yes", "skip", name) wrap up quickly at 900ms;
+          // longer thoughts get 1450ms so mid-sentence pauses aren't cut off.
+          const pauseMs = spokenMs < 1800 ? 900 : 1450;
           vadSilenceTimerRef.current = setTimeout(() => {
             vadSilenceTimerRef.current = null;
             if (
@@ -1192,7 +1293,7 @@ export default function MirrorChamber() {
             ) {
               mediaRecorderRef.current.stop();
             }
-          }, 1150); // Balanced pause tolerance: fast response without cutting mid-thought pauses.
+          }, pauseMs);
         }
       }
       vadRafIdRef.current = requestAnimationFrame(monitorVolume);
@@ -1356,6 +1457,7 @@ export default function MirrorChamber() {
     ) => {
       stopAudio();
       stopRecognitionSafe();
+      const myToken = ++speechPlaybackTokenRef.current;
       isHeroSpeakingRef.current = true;
       setIsHeroSpeaking(true);
       setCoreState("core-speaking");
@@ -1369,89 +1471,140 @@ export default function MirrorChamber() {
         }
       };
 
+      const buildTtsUrl = (chunkText: string) =>
+        `/api/tts?text=${encodeURIComponent(
+          chunkText
+        )}&voice=${encodeURIComponent(
+          selectedVoiceRef.current
+        )}&rate=${encodeURIComponent(
+          currentVoiceRateRef.current
+        )}&pitch=${encodeURIComponent(currentVoicePitchRef.current)}`;
+
+      const tempObjectUrls: string[] = [];
+      const cleanupTempUrls = () => {
+        for (const u of tempObjectUrls) {
+          try {
+            URL.revokeObjectURL(u);
+          } catch {}
+        }
+        tempObjectUrls.length = 0;
+      };
+
+      const finishHeroTurn = () => {
+        cleanupTempUrls();
+        if (audioSafetyTimerRef.current) {
+          clearTimeout(audioSafetyTimerRef.current);
+          audioSafetyTimerRef.current = null;
+        }
+        revealMessage();
+        isHeroSpeakingRef.current = false;
+        setIsHeroSpeaking(false);
+        isTurnInFlightRef.current = false;
+        lastHeroSpeechEndedAtRef.current = Date.now();
+        accumulatedTranscriptRef.current = "";
+        lastInterimTranscriptRef.current = "";
+        if (speechDebounceTimerRef.current) {
+          clearTimeout(speechDebounceTimerRef.current);
+          speechDebounceTimerRef.current = null;
+        }
+
+        if (isCeremonyFinishedRef.current) {
+          endCall();
+        } else if (isCallActiveRef.current) {
+          setCoreState("core-listening");
+          updateStatus("Hero is listening... (Speak freely)", "emerald");
+          utteranceStartTimeRef.current = Date.now();
+          setTimeout(
+            () => {
+              if (
+                isCallActiveRef.current &&
+                !isMutedRef.current &&
+                !isHeroSpeakingRef.current &&
+                !isTurnInFlightRef.current &&
+                !isCeremonyFinishedRef.current
+              ) {
+                if (whisperEnabledRef.current) {
+                  startWhisperListening();
+                } else {
+                  recognitionRef.current = null;
+                  initSpeechRecognition();
+                  startRecognitionSafe();
+                }
+              }
+            },
+            whisperEnabledRef.current ? 600 : 200
+          );
+        } else {
+          setCoreState("core-idle");
+          updateStatus("Ready", "slate");
+        }
+      };
+
       try {
-        const audioUrl = directAudioUrl
+        const chunks =
+          directAudioUrl || audioBase64 ? [text] : splitIntoSpeechChunks(text);
+
+        const firstUrl = directAudioUrl
           ? directAudioUrl
           : audioBase64
           ? `data:audio/mpeg;base64,${audioBase64}`
-          : `/api/tts?text=${encodeURIComponent(
-              text
-            )}&voice=${encodeURIComponent(
-              selectedVoiceRef.current
-            )}&rate=${encodeURIComponent(
-              currentVoiceRateRef.current
-            )}&pitch=${encodeURIComponent(currentVoicePitchRef.current)}`;
+          : buildTtsUrl(chunks[0]);
+
+        // Prefetch the rest of the reply in parallel while the first sentence plays.
+        const secondChunkPromise: Promise<string | null> =
+          chunks.length > 1
+            ? fetch(buildTtsUrl(chunks[1]))
+                .then(async (r) => {
+                  if (!r.ok) return null;
+                  const blob = await r.blob();
+                  const objUrl = URL.createObjectURL(blob);
+                  tempObjectUrls.push(objUrl);
+                  return objUrl;
+                })
+                .catch(() => buildTtsUrl(chunks[1]))
+            : Promise.resolve(null);
 
         const audio = sharedAudioElRef.current || new Audio();
         currentAudioRef.current = audio;
-        audio.src = audioUrl;
 
-        audio.onplaying = () => {
-          revealMessage();
-          watchForBargeIn();
-        };
-
-        const finishHeroTurn = () => {
-          if (audioSafetyTimerRef.current) {
-            clearTimeout(audioSafetyTimerRef.current);
-            audioSafetyTimerRef.current = null;
+        const playChunk = async (url: string, isFinalChunk: boolean) => {
+          if (speechPlaybackTokenRef.current !== myToken) {
+            cleanupTempUrls();
+            return;
           }
-          revealMessage();
-          isHeroSpeakingRef.current = false;
-          setIsHeroSpeaking(false);
-          isTurnInFlightRef.current = false;
-          lastHeroSpeechEndedAtRef.current = Date.now();
-          accumulatedTranscriptRef.current = "";
-          lastInterimTranscriptRef.current = "";
-          if (speechDebounceTimerRef.current) {
-            clearTimeout(speechDebounceTimerRef.current);
-            speechDebounceTimerRef.current = null;
-          }
-
-          if (isCeremonyFinishedRef.current) {
-            endCall();
-          } else if (isCallActiveRef.current) {
-            setCoreState("core-listening");
-            updateStatus("Hero is listening... (Speak freely)", "emerald");
-            utteranceStartTimeRef.current = Date.now();
-            setTimeout(
-              () => {
-                if (
-                  isCallActiveRef.current &&
-                  !isMutedRef.current &&
-                  !isHeroSpeakingRef.current &&
-                  !isTurnInFlightRef.current &&
-                  !isCeremonyFinishedRef.current
-                ) {
-                  if (whisperEnabledRef.current) {
-                    startWhisperListening();
-                  } else {
-                    recognitionRef.current = null;
-                    initSpeechRecognition();
-                    startRecognitionSafe();
-                  }
-                }
-              },
-              whisperEnabledRef.current ? 600 : 200
-            );
-          } else {
-            setCoreState("core-idle");
-            updateStatus("Ready", "slate");
-          }
+          audio.src = url;
+          audio.onplaying = () => {
+            revealMessage();
+            watchForBargeIn();
+          };
+          audio.onerror = finishHeroTurn;
+          audio.onended = async () => {
+            if (speechPlaybackTokenRef.current !== myToken) {
+              cleanupTempUrls();
+              return;
+            }
+            if (!isFinalChunk) {
+              const nextUrl = await secondChunkPromise;
+              if (nextUrl && speechPlaybackTokenRef.current === myToken) {
+                await playChunk(nextUrl, true);
+                return;
+              }
+            }
+            finishHeroTurn();
+          };
+          await audio.play();
         };
 
         const safetyTimeoutMs = Math.min(40000, Math.max(15000, text.length * 95));
-        audio.onended = finishHeroTurn;
         audioSafetyTimerRef.current = setTimeout(() => {
-          if (isHeroSpeakingRef.current) {
+          if (isHeroSpeakingRef.current && speechPlaybackTokenRef.current === myToken) {
             finishHeroTurn();
           }
         }, safetyTimeoutMs);
 
-        audio.onerror = finishHeroTurn;
-
-        await audio.play();
+        await playChunk(firstUrl, chunks.length === 1);
       } catch {
+        cleanupTempUrls();
         revealMessage();
         isHeroSpeakingRef.current = false;
         setIsHeroSpeaking(false);
@@ -1684,6 +1837,7 @@ export default function MirrorChamber() {
     }
     isGreetingPreloadingRef.current = false;
     preloadStage1Greeting();
+    preloadFillers();
   };
 
   const handleSkip = () => {
