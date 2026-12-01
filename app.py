@@ -363,6 +363,7 @@ async def stt_status():
 _WHISPER_HALLUCINATIONS = {
     "thank you", "thank you.", "thank you very much", "thanks", "thanks for watching",
     "thank you for watching", "you're welcome", "i am a very happy person",
+    "i don't know if i'm not there", "i don't know if i'm not there.",
     "bye", "goodbye", "see you next time", "please subscribe", "subscribe",
     "subtitles by", "amara.org"
 }

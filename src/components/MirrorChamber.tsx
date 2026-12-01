@@ -726,50 +726,29 @@ export default function MirrorChamber() {
 
       isTurnInFlightRef.current = true;
       setCoreState("core-idle");
-      updateStatus("Thinking with you...", "purple");
-      const thinkingPulseTimer = setTimeout(() => {
-        if (
-          isTurnInFlightRef.current &&
-          isCallActiveRef.current &&
-          !isHeroSpeakingRef.current
-        ) {
-          updateStatus("Still thinking with you...", "cyan");
-        }
-      }, 1800);
-
-      if (currentTurnAbortControllerRef.current) {
-        try {
-          currentTurnAbortControllerRef.current.abort();
-        } catch {}
-      }
-      const controller = new AbortController();
-      currentTurnAbortControllerRef.current = controller;
+      updateStatus("Listening & transcribing...", "cyan");
 
       try {
-        const qs = new URLSearchParams({
-          session_id: currentSessionIdRef.current,
-          current_stage: String(currentStageRef.current),
-          voice: selectedVoiceRef.current,
-          audio_duration_sec: String(durationSec),
-          user_name: contextRef.current.user_name || "",
-        });
-        const resp = await fetch(`/api/voice-turn?${qs.toString()}`, {
+        const sttResp = await fetch("/api/stt", {
           method: "POST",
           headers: { "Content-Type": mimeType },
-          signal: controller.signal,
           body: audioBlob,
         });
-        clearTimeout(thinkingPulseTimer);
-
         if (!isCallActiveRef.current) {
           isTurnInFlightRef.current = false;
           return;
         }
-        if (!resp.ok) {
-          throw new Error(`HTTP ${resp.status}`);
+        if (!sttResp.ok) {
+          throw new Error(`STT HTTP ${sttResp.status}`);
         }
-        const data: TurnApiResponse = await resp.json();
-        if (data.empty_speech || !data.user_transcript) {
+        const sttData: { success?: boolean; text?: string } = await sttResp.json();
+        const transcript = cleanSttTranscript(sttData.text || "");
+        if (
+          !transcript ||
+          transcript.length < 2 ||
+          !/[a-zA-Z]/.test(transcript)
+        ) {
+          isTurnInFlightRef.current = false;
           if (
             isCallActiveRef.current &&
             !isHeroSpeakingRef.current &&
@@ -780,14 +759,16 @@ export default function MirrorChamber() {
           return;
         }
 
-        appendMessage("user", data.user_transcript, false);
-        applyTurnResponse(data);
+        // Release lock so performTurnRequest immediately renders the user's
+        // transcript bubble and sends /api/chat without waiting on STT+LLM together.
+        isTurnInFlightRef.current = false;
+        await performTurnRequest(transcript, false, durationSec, false);
       } catch (err: unknown) {
-        clearTimeout(thinkingPulseTimer);
+        isTurnInFlightRef.current = false;
         if (err instanceof Error && err.name === "AbortError") {
           return;
         }
-        console.warn("Voice turn error:", err);
+        console.warn("Voice STT turn error:", err);
         if (
           isCallActiveRef.current &&
           !isHeroSpeakingRef.current &&
@@ -795,13 +776,9 @@ export default function MirrorChamber() {
         ) {
           startWhisperListeningRef.current();
         }
-      } finally {
-        if (currentTurnAbortControllerRef.current === controller) {
-          isTurnInFlightRef.current = false;
-        }
       }
     },
-    [appendMessage, applyTurnResponse, updateStatus]
+    [performTurnRequest, updateStatus]
   );
 
   const initWhisperVAD = useCallback(async (): Promise<boolean> => {
@@ -1083,7 +1060,20 @@ export default function MirrorChamber() {
     mediaRecorderRef.current = recorder;
 
     recorder.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0) audioChunksRef.current.push(e.data);
+      if (!e.data || e.data.size === 0) return;
+      if (vadHasSpeechRef.current) {
+        audioChunksRef.current.push(e.data);
+        return;
+      }
+      // Before speech starts, keep only the container header chunk[0] plus up to
+      // 3 recent pre-roll chunks (~750ms) so long pre-speech silences aren't uploaded.
+      if (audioChunksRef.current.length === 0) {
+        audioChunksRef.current.push(e.data);
+      } else {
+        const header = audioChunksRef.current[0];
+        const preRoll = audioChunksRef.current.slice(1).slice(-2);
+        audioChunksRef.current = [header, ...preRoll, e.data];
+      }
     };
 
     recorder.onstop = async () => {
@@ -1195,7 +1185,7 @@ export default function MirrorChamber() {
             ) {
               mediaRecorderRef.current.stop();
             }
-          }, 1400); // Allow a real thinking-pause before assuming the user is done talking.
+          }, 1150); // Balanced pause tolerance: fast response without cutting mid-thought pauses.
         }
       }
       vadRafIdRef.current = requestAnimationFrame(monitorVolume);
