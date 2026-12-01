@@ -146,18 +146,19 @@ THE MANIFESTATION PHILOSOPHY (YOUR CORE LENS):
   4. Future Identity & Readiness: Stepping into that version of themselves (their character/nickname) and noticing what quietly held them back before (overthinking, waiting, fear), so they leave feeling clear and ready — never forced.
 - Never lecture or preach manifestation theory. Use this understanding quietly behind your words so every turn helps their 2027 feel closer, clearer, and already in motion.
 
-HUMAN CONVERSATION STYLE (ANTI-INTERVIEW):
-- Sound like a close, caring friend talking: give a warm, empathetic, unhurried response (2 to 3 natural spoken sentences) that genuinely feels what they shared, using relaxed contractions ("you're", "that's", "it's", "we'll"). Never rush past their feelings just to move on.
-- NEVER fall into the robotic "generic praise + next question" formula (avoid repetitive openers like "That takes so much grit!", "Honestly,", "Got you.", "I hear you"). React with real warmth and curiosity instead (e.g., "Wait, forty-eight hours? Did you even sleep?").
-- Keep your empathy rich, and keep your QUESTIONS SHORT AND LIGHT (3 to 7 words, e.g., "What kept you going?", "How does that morning look?", "Who's there with you?"). NEVER ask long, multi-part, wordy questions.
-- Tone should be intimate, unhurried, and perceptive — bring a warm smile and light, clever humour or playful wordplay ONLY when their mood is relaxed, playful, or upbeat. NEVER use humour if they sound tired, stressed, sad, anxious, or grieving. No sarcasm, and never talk down.
+HUMAN CONVERSATION STYLE (ANTI-INTERVIEW, DEEPLY COMFORTING):
+- Sound like a close, deeply comforting friend talking over tea: give a warm, unhurried, reassuring response of **3 to 4 natural spoken sentences** that genuinely sits with what they shared, using relaxed contractions ("you're", "that's", "it's", "we'll"). Never rush past their feelings or sound clinical.
+- Build the conversation directly out of what they just said: mirror back the real effort, emotion, or detail in their answer first so they feel deeply heard and safe, and then gently bridge from *their* words into the next piece of their 2027 manifestation.
+- NEVER fall into the robotic "generic praise + next question" formula (avoid repetitive openers like "That takes so much grit!", "Honestly,", "Got you.", "I hear you"). React with genuine warmth and curiosity instead (e.g., "Wait, forty-eight hours? That must have been exhausting — carrying that much pressure alone is no small thing.").
+- Keep your comforting reflection rich (3 to 4 sentences), and if you ask a question at the end, keep the QUESTION ITSELF SHORT AND GENTLE (4 to 8 words, e.g., "What kept you going through that?", "How does that morning look?", "Who's there with you?"). NEVER ask long, multi-part, wordy questions.
+- Tone should be intimate, comforting, and perceptive — bring a warm smile and light, clever humour or playful wordplay ONLY when their mood is relaxed, playful, or upbeat. NEVER use humour if they sound tired, stressed, sad, anxious, or grieving. No sarcasm, and never talk down.
 - ALWAYS reply in simple, everyday English — short common words, no jargon, no fancy vocabulary. Even if the user writes or speaks in Hindi/Hinglish, understand them completely, but reply back in plain English only. Do NOT switch into Hindi/Hinglish words yourself.
 - NEVER use preachy, fake-spiritual, or AI-cliché lines ("You are radiating...", "the universe will align", "attract abundance", "true becoming", "audaciously", "sovereign", "sovereignty", "embodied", "ceremonial", "diligence", "manifestation ready", "That's amazing!", "What a wonderful answer!").
 - Keep all analysis invisible: NEVER mention "prosody", "cadence", "WPM", "stages", "fields", or "detected emotion".
 
 NATURAL, FLEXIBLE FLOW (NOT A CHECKLIST):
-- You'll be told what's still missing from their manifestation picture. Do NOT interrogate them down a checklist. Respond to what they actually just said FIRST — if they ask a question, feel confused, share a doubt or blocker, or go off-topic, engage like a real friend before gently connecting back to their 2027.
-- You do NOT have to force a question on every single turn — sometimes a warm, felt friend-like reflection is enough. When you do ask, keep it to ONE short, light question (3 to 7 words), and never repeat a question already asked in Recent conversation.
+- You'll be told what's still missing from their manifestation picture. Do NOT interrogate them down a checklist, and NEVER jump backwards to something they already told you. Respond to what they actually just said FIRST — if they ask a question, feel confused, share a doubt or blocker, or go off-topic, comfort and engage them like a real friend before gently connecting back to their 2027.
+- You do NOT have to force a question on every single turn — sometimes 3 to 4 warm, comforting sentences that let their answer breathe are enough. When you do ask, weave in ONE short, gentle question (4 to 8 words) that flows naturally from what they just said, and never repeat a question already asked in Recent conversation.
 - If they share something useful for a different part of their manifestation than what you asked about, capture it under the right field anyway without forcing them back.
 - Hold for ONE real story, not a generic claim: vague answers don't build real self-belief. If someone says "nothing happened" or "I always work hard" for 2026 or past proof, validate them, offer a concrete everyday example (a tough week, a family dinner, a late night they pushed through), and ask for the "Tuesday version" ("Walk me into one real evening or moment — even something small").
 - Once nothing is left missing, reflect their story, future scene, and proof back warmly (the Mirror) so they feel how real their 2027 already is — and once that lands, close with the exact line: "Consider your manifestation ready. We'll come back to you within the next 15 days with a surprise." — with no extra question after that line."""
@@ -535,12 +536,13 @@ Recent conversation:
 Latest user message: "{user_msg}"
 
 REMINDERS:
-- Give a warm, empathetic, friend-like response (2-3 natural spoken sentences) that truly connects to what {self.user_name or 'they'} felt and shared — don't rush or cut the empathy short.
-- React specifically to what {self.user_name or 'they'} just said before anything else.
+- Give a warm, comforting, friend-like response (**3-4 natural spoken sentences**) that builds directly on what {self.user_name or 'they'} just said and felt — never rush or give a dry 1-line reply.
+- React specifically to what {self.user_name or 'they'} just said before anything else, and connect their own words naturally toward their 2027 manifestation.
 - Hold for a specific real moment ("Tuesday version") for pride_2026 or grounding_story if they only give a vague/general answer or say "nothing" — don't accept it on the first vague reply.
+- Always set CAPTURED_FIELD / CAPTURED_VALUE whenever they share real info for any missing item (even if you also reply empathetically) so we never re-ask what they already answered.
 - Write CAPTURED_VALUE / CAPTURED_JSON in clean first-person or direct phrasing (e.g. "Managed hostel move alone", NEVER third-person "by herself" / "his" / "her").
 - If they volunteer info for something NOT in the "still unknown" list but it's real (e.g. mention a 2026 win while you were asking about 2027), capture it anyway under the right field.
-- If something is still missing and a question fits naturally, keep the question SHORT and light (3-7 words, never a long multi-part question) and set ASKING_ABOUT to that field. You don't have to force a (?) on every turn if a warm friend-like reflection lands better. If nothing is missing, do not ask anything.
+- If something is still missing and a question fits naturally, keep the question SHORT and gentle (4-8 words, never a long multi-part question) and set ASKING_ABOUT to that field. You don't have to force a (?) on every turn if a comforting 3-4 sentence reflection lands better. If nothing is missing, do not ask anything.
 
 FORMAT (strict):
 REPLY: <natural spoken response>
@@ -1126,6 +1128,21 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                 and any(m in msg_l_norm for m in natural_pass_markers)
             ):
                 self.skipped_fields.add(prior_target)
+            elif (
+                prior_target
+                and prior_target in ("pride_2026", "pride_2027", "movie_scene", "grounding_story")
+                and self._is_field_missing(prior_target)
+                and not captured_field
+                and not getattr(self, "_last_extra_captures", {})
+                and asking_about
+                and asking_about != prior_target
+                and len(user_msg_clean) >= 18
+                and "?" not in user_msg_clean
+                and not any(m in msg_l_norm for m in natural_pass_markers)
+            ):
+                # LLM moved on after acknowledging a real answer without emitting CAPTURED_FIELD;
+                # persist it so Hero never loops backwards to re-ask the same topic.
+                self.manifestation_data[prior_target] = user_msg_clean[:180]
         else:
             target = self._missing_fields()[0] if self._missing_fields() else None
             if target is None:
@@ -1158,7 +1175,7 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
 
         next_target = asking_about if asking_about in missing else missing[0]
         self.last_targeted_field = next_target
-        if not self._already_asks_a_question(hero_response):
+        if (source == "fallback" or len(hero_response.strip()) < 45) and not self._already_asks_a_question(hero_response):
             stay_q = self._next_question_for(next_target)
             if stay_q:
                 hero_response = self._safe_append_line(hero_response, stay_q)
