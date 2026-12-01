@@ -32,7 +32,7 @@ const STAGE_FRIENDLY_LABELS: Record<string, string> = {
 };
 
 const STAGE1_GREETING =
-  "Welcome. A few minutes to dream out loud about your 2027. Before we begin, who are we speaking with today?";
+  "Hey, I'm Hero — built by the Converse team as a quiet space to talk out loud about your 2027, with zero forms or pressure. Before we jump in, what should I call you?";
 
 // Generic domain vocabulary only, used to help pick the best speech-recognition alternative.
 // Do NOT add a specific person's name here — it biases transcription of every other user's name.
