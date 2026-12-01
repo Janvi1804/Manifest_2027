@@ -414,7 +414,13 @@ class HeroBrain:
         p27 = self.manifestation_data.get("pride_2027") or "your 2027 vision"
         char = self.manifestation_data.get("character_name") or "the person who shows up for themselves"
         qualities = self.context.get("coreQualities") or ["quiet self-trust", "steadiness", "a creative spark"]
-        qualities_str = ", ".join(qualities[:3])
+        q_list = list(qualities[:3])
+        if len(q_list) >= 3:
+            qualities_str = f"{', '.join(q_list[:-1])}, and {q_list[-1]}"
+        elif len(q_list) == 2:
+            qualities_str = f"{q_list[0]} and {q_list[1]}"
+        else:
+            qualities_str = q_list[0] if q_list else "quiet self-trust"
         return (
             f"Putting it all together — from '{p26}' to dreaming up '{p27}' as {char} — "
             f"you're not starting from zero. You already carry {qualities_str}. Does that feel like the real you?"
@@ -1092,6 +1098,24 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                     self.user_name = fallback_name
                     self.manifestation_data["user_name"] = self.user_name
             hero_response = reply
+            # G4: If the user naturally passed/declined prior_target ("Pass, don't want to talk about 2026",
+            # "can't remember") and the LLM moved on to a new asking_about field without capturing it,
+            # mark prior_target as skipped so Hero doesn't loop back to it later.
+            msg_l_norm = re.sub(r"[^\w\s']", " ", user_msg_clean.lower())
+            natural_pass_markers = (
+                "pass", "skip", "move on", "don't want", "dont want",
+                "can't remember", "cannot remember", "cant remember",
+                "nothing from", "nothing comes to mind", "no idea",
+            )
+            if (
+                prior_target
+                and prior_target != "user_name"
+                and self._is_field_missing(prior_target)
+                and asking_about
+                and asking_about != prior_target
+                and any(m in msg_l_norm for m in natural_pass_markers)
+            ):
+                self.skipped_fields.add(prior_target)
         else:
             target = self._missing_fields()[0] if self._missing_fields() else None
             if target is None:
@@ -1359,7 +1383,14 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
         if not text:
             return False
         tail = text.strip()[-160:]
-        return "?" in tail
+        if "?" in tail:
+            return True
+        last_sent = re.split(r"[.!?]+", text.strip())[-1].strip().lower()
+        if not last_sent:
+            parts = [p.strip().lower() for p in re.split(r"[.!?]+", text.strip()) if p.strip()]
+            last_sent = parts[-1] if parts else ""
+        prompt_starts = ("walk me ", "tell me ", "picture ", "think of ", "imagine ")
+        return last_sent.startswith(prompt_starts)
 
     @staticmethod
     def _lower_clause(text: str) -> str:
@@ -1444,13 +1475,15 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
             affirmations.append(f"I trust myself deeply — because my own story ({grounding_c}) proved who I already am.")
 
         if p27 and p26:
+            p27_second = re.sub(r"\bmy own\b", "your own", re.sub(r"\bmy\b", "your", p27_c, flags=re.IGNORECASE), flags=re.IGNORECASE)
             personal_quote = (
                 f"{name}, the strength you showed in 2026 ({p26_c}) "
-                f"is already carrying you toward 2027 — {p27_c} — one steady day at a time."
+                f"is already carrying you toward 2027 — {p27_second} — one steady day at a time."
             )
         elif p27:
+            p27_second = re.sub(r"\bmy own\b", "your own", re.sub(r"\bmy\b", "your", p27_c, flags=re.IGNORECASE), flags=re.IGNORECASE)
             personal_quote = (
-                f"{name}, what you are calling in for 2027 ({p27_c}) is not a distant wish — "
+                f"{name}, what you are calling in for 2027 ({p27_second}) is not a distant wish — "
                 "it is already recognizing you."
             )
         else:

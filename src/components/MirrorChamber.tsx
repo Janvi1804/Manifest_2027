@@ -1796,9 +1796,9 @@ export default function MirrorChamber() {
       </header>
 
       {/* MAIN BESPOKE WORKSPACE */}
-      <main className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden relative p-4 md:p-6 gap-6">
+      <main className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden relative p-3 md:p-6 gap-3 md:gap-6">
         {/* LEFT: ETHEREAL HOLO CORE CHAMBER */}
-        <section className="w-full md:w-[48%] lg:w-[45%] min-h-0 flex flex-col items-center justify-between glass-card rounded-3xl p-6 md:p-8 relative overflow-hidden shadow-xl">
+        <section className="w-full md:w-[48%] lg:w-[45%] min-h-0 flex flex-col items-center justify-between glass-card rounded-3xl p-4 md:p-8 relative overflow-y-auto md:overflow-hidden shadow-xl">
           {/* Chamber Top Header Pill */}
           <div className="flex items-center space-x-2.5 bg-white/90 border border-slate-200 px-4 py-1.5 rounded-full text-xs shadow-xs">
             <span
