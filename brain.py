@@ -1189,6 +1189,7 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
             "prosody": prosody_meta,
             "trajectory": self.arc_engine.get_trajectory_summary(),
             "manifestation_board": self.manifestation_data,
+            "skipped_fields": sorted(self.skipped_fields),
         }
 
     def _query_llm_sync(

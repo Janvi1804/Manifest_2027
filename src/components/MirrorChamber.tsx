@@ -252,6 +252,7 @@ export default function MirrorChamber() {
 
   const dialogueContainerRef = useRef<HTMLDivElement | null>(null);
   const boardDataRef = useRef<ManifestationBoardData>(boardData);
+  const skippedFieldsRef = useRef<string[]>([]);
   const messagesRef = useRef<ChatMessage[]>(messages);
 
   useEffect(() => {
@@ -513,10 +514,10 @@ export default function MirrorChamber() {
       idleCheckinSentRef.current = true;
       stopRecognitionSafe();
       const checkMsg =
-        "Hey, are you still there? Take your time — or you can say skip whenever you're ready.";
+        "Hey, are you still there? Take all the time you need.";
       appendMessage("hero", checkMsg, false, STAGE_NAMES[currentStageRef.current]);
       playSpeechRef.current(checkMsg);
-    }, 12000);
+    }, 25000);
   }, [appendMessage, clearIdleCheckinTimer, stopRecognitionSafe]);
 
   const applyTurnResponse = useCallback(
@@ -542,7 +543,11 @@ export default function MirrorChamber() {
       }
 
       if (data.manifestation_board) {
+        boardDataRef.current = data.manifestation_board;
         setBoardData(data.manifestation_board);
+      }
+      if (Array.isArray(data.skipped_fields)) {
+        skippedFieldsRef.current = data.skipped_fields;
       }
 
       isTurnInFlightRef.current = false;
@@ -608,6 +613,7 @@ export default function MirrorChamber() {
               context: {
                 ...contextRef.current,
                 manifestation_board: boardDataRef.current,
+                skipped_fields: skippedFieldsRef.current,
                 recent_history: messagesRef.current.slice(-8).map((m) => ({
                   speaker: m.speaker,
                   text: m.text,

@@ -541,6 +541,8 @@ async def _execute_chat_turn(
                     brain.manifestation_data[k] = v
             if brain.manifestation_data.get("user_name") and not brain.user_name:
                 brain.user_name = str(brain.manifestation_data["user_name"]).strip()
+        if context and isinstance(context.get("skipped_fields"), list):
+            brain.skipped_fields.update(str(f) for f in context["skipped_fields"] if f)
         if context and isinstance(context.get("recent_history"), list):
             brain.history = [
                 {"speaker": str(t.get("speaker", "user")), "text": str(t.get("text", ""))}
@@ -602,7 +604,8 @@ async def _execute_chat_turn(
         "emotion": emotion,
         "prosody": turn_result.get("prosody", {}),
         "trajectory": turn_result.get("trajectory", []),
-        "manifestation_board": turn_result.get("manifestation_board", {})
+        "manifestation_board": turn_result.get("manifestation_board", {}),
+        "skipped_fields": turn_result.get("skipped_fields", []),
     }
     if extra_fields:
         payload.update(extra_fields)

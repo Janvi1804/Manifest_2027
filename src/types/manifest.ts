@@ -63,6 +63,7 @@ export interface TurnApiResponse {
   prosody?: ProsodyTelemetry;
   trajectory?: TrajectoryRecord[];
   manifestation_board?: ManifestationBoardData;
+  skipped_fields?: string[];
   is_finished?: boolean;
 }
 
