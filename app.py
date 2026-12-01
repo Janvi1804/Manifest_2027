@@ -840,7 +840,8 @@ async def generate_tts(
                 stream_iter = communicate.stream().__aiter__()
                 while True:
                     try:
-                        chunk = await asyncio.wait_for(stream_iter.__anext__(), timeout=5.0)
+                        chunk_timeout = 5.0 if not chunks else 10.0
+                        chunk = await asyncio.wait_for(stream_iter.__anext__(), timeout=chunk_timeout)
                     except StopAsyncIteration:
                         break
                     if chunk["type"] == "audio":

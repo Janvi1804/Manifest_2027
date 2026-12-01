@@ -1363,7 +1363,6 @@ export default function MirrorChamber() {
       setIsHeroSpeaking(true);
       setCoreState("core-speaking");
       updateStatus("Hero is speaking...", "purple");
-      watchForBargeIn();
 
       let messageRendered = false;
       const revealMessage = () => {
@@ -1392,6 +1391,7 @@ export default function MirrorChamber() {
 
         audio.onplay = () => {
           revealMessage();
+          watchForBargeIn();
         };
 
         const finishHeroTurn = () => {
@@ -1448,7 +1448,7 @@ export default function MirrorChamber() {
           if (isHeroSpeakingRef.current) {
             finishHeroTurn();
           }
-        }, 25000);
+        }, 45000);
 
         audio.onerror = () => {
           revealMessage();
