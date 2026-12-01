@@ -1282,8 +1282,12 @@ export default function MirrorChamber() {
     stopBargeInWatch();
     const buf = new Uint8Array(analyser.fftSize);
     let candidateStart = 0;
-    const BARGE_IN_RMS_THRESHOLD = 0.035; // Slightly higher than normal VAD to avoid Hero's own TTS bleed/echo false-triggering.
-    const BARGE_IN_SUSTAIN_MS = 180;
+    let ambientRms = 0.02;
+    const watchStartedAt = Date.now();
+    // Require deliberate, sustained close-mic speech so background noise, taps, or Hero's own speaker bleed never interrupt.
+    const BARGE_IN_MIN_RMS = 0.075;
+    const BARGE_IN_SUSTAIN_MS = 350;
+    const BARGE_IN_GRACE_MS = 500;
 
     const tick = () => {
       if (
@@ -1304,7 +1308,18 @@ export default function MirrorChamber() {
       }
       const rms = Math.sqrt(sum / buf.length);
 
-      if (rms > BARGE_IN_RMS_THRESHOLD) {
+      if (Date.now() - watchStartedAt < BARGE_IN_GRACE_MS) {
+        ambientRms = ambientRms * 0.85 + rms * 0.15;
+        bargeInRafIdRef.current = requestAnimationFrame(tick);
+        return;
+      }
+
+      const dynamicThreshold = Math.max(BARGE_IN_MIN_RMS, ambientRms * 2.6);
+      if (rms <= dynamicThreshold) {
+        ambientRms = ambientRms * 0.96 + rms * 0.04;
+      }
+
+      if (rms > dynamicThreshold) {
         if (!candidateStart) candidateStart = Date.now();
         if (Date.now() - candidateStart >= BARGE_IN_SUSTAIN_MS) {
           bargeInRafIdRef.current = null;
