@@ -390,7 +390,7 @@ def _clean_whisper_response(data: Dict[str, Any]) -> str:
             norm = re.sub(r"[^\w\s']", "", seg_text.lower()).strip()
 
             # Drop high no-speech or very low-confidence noise segments.
-            if no_speech >= 0.45 or avg_logprob <= -0.95:
+            if no_speech >= 0.55 or avg_logprob <= -1.15:
                 continue
             # Drop classic Whisper silence hallucinations ("Thank you.", "I am a very happy person.")
             if norm in _WHISPER_HALLUCINATIONS and (no_speech >= 0.15 or avg_logprob <= -0.45 or idx == len(segments) - 1):
@@ -793,7 +793,7 @@ async def generate_tts(
                     "voice": orpheus_voice,
                     "response_format": "wav",
                 },
-                timeout=aiohttp.ClientTimeout(total=10.0, connect=2.5),
+                timeout=aiohttp.ClientTimeout(total=45.0, connect=3.0, sock_read=15.0),
             )
             if resp.status == 200:
                 async def _stream_orpheus_and_cache():
