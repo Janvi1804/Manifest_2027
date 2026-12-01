@@ -1389,7 +1389,7 @@ export default function MirrorChamber() {
         currentAudioRef.current = audio;
         audio.src = audioUrl;
 
-        audio.onplay = () => {
+        audio.onplaying = () => {
           revealMessage();
           watchForBargeIn();
         };

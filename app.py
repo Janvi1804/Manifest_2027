@@ -763,21 +763,62 @@ async def generate_tts(
         )
 
     if not KOKORO_API_URL and GROQ_API_KEY:
-        wav_bytes = await _synthesize_groq_orpheus_wav(text, voice_name)
-        if wav_bytes:
-            if len(TTS_CACHE) < 200:
-                TTS_CACHE[cache_key] = wav_bytes
-            return Response(
-                content=wav_bytes,
-                media_type="audio/wav",
+        orpheus_voice = _map_to_groq_orpheus_voice(voice_name)
+        session = await _get_http_session()
+        owns_session = session is None
+        if owns_session:
+            session = aiohttp.ClientSession()
+        try:
+            resp = await session.post(
+                "https://api.groq.com/openai/v1/audio/speech",
                 headers={
-                    "Content-Length": str(len(wav_bytes)),
-                    "Accept-Ranges": "bytes",
-                    "Cache-Control": "no-cache",
-                    "X-TTS-Cache": "MISS",
-                    "X-TTS-Provider": "groq-orpheus",
+                    "Authorization": f"Bearer {GROQ_API_KEY}",
+                    "Content-Type": "application/json",
                 },
+                json={
+                    "model": "canopylabs/orpheus-v1-english",
+                    "input": text.strip()[:1000],
+                    "voice": orpheus_voice,
+                    "response_format": "wav",
+                },
+                timeout=aiohttp.ClientTimeout(total=10.0, connect=2.5),
             )
+            if resp.status == 200:
+                async def _stream_orpheus_and_cache():
+                    chunks = []
+                    try:
+                        async for data in resp.content.iter_chunked(4096):
+                            if data:
+                                chunks.append(data)
+                                yield data
+                    finally:
+                        resp.release()
+                        if owns_session:
+                            await session.close()
+                        wav_bytes = b"".join(chunks)
+                        if wav_bytes and len(wav_bytes) > 200 and len(TTS_CACHE) < 200:
+                            TTS_CACHE[cache_key] = wav_bytes
+
+                return StreamingResponse(
+                    _stream_orpheus_and_cache(),
+                    media_type="audio/wav",
+                    headers={
+                        "Cache-Control": "no-cache",
+                        "Content-Disposition": "inline; filename=speech.wav",
+                        "X-TTS-Cache": "MISS",
+                        "X-TTS-Provider": "groq-orpheus",
+                    },
+                )
+            else:
+                err_txt = await resp.text()
+                print(f"[Groq Orpheus TTS HTTP {resp.status}] {err_txt[:150]}")
+                resp.release()
+                if owns_session:
+                    await session.close()
+        except Exception as ge:
+            print(f"[Groq Orpheus TTS Error] {ge}")
+            if owns_session:
+                await session.close()
     
     async def _stream_and_cache():
         """Try Kokoro TTS HTTP stream first when configured, falling back to Edge-TTS."""
