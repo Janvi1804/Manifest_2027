@@ -58,32 +58,32 @@ FIELD_GOALS = {
 
 FIELD_STAY_OPTIONS = {
     "user_name": [
-        "Before we jump in, what name should I call you today? Or just say skip if you'd rather dive right in.",
+        "Before we jump in, what name should I call you today?",
         "What would you like to be called?",
         "No pressure — just a first name is enough."
     ],
     "pride_2026": [
-        "It doesn't have to be huge — maybe a tough week you got through, or a habit you stuck with in 2026? Or say skip anytime.",
+        "It doesn't have to be huge — maybe a tough week you got through, or a habit you stuck with in 2026?",
         "No pressure at all. Could it be something quiet, like helping someone out or saying no when you needed to?",
         "Even something small counts — did you finish something you'd been putting off, or just get through a hard week?"
     ],
     "pride_2027": [
-        "If nothing jumps out right away, think of work, health, or everyday peace — which one feels closest for 2027? Or say skip to keep moving.",
+        "If nothing jumps out right away, think of work, health, or everyday peace — which one feels closest for 2027?",
         "No rush — even one small wish for how you want 2027 to feel is enough.",
         "Maybe just one word for how you want next year to feel — calmer, bolder, freer?"
     ],
     "movie_scene": [
-        "Let's keep it simple: on a really good day in 2027, are you somewhere quiet or out with people? Or say skip anytime.",
+        "Let's keep it simple: on a really good day in 2027, are you somewhere quiet or out with people?",
         "Just picture a normal, really good morning in 2027 — where are you, and what's going on around you?",
         "Even a small detail works — morning or evening, home or somewhere new?"
     ],
     "character_name": [
-        "If a nickname feels tricky, what's one word for that future you — like calm, bold, or steady? Or say skip anytime.",
+        "If a nickname feels tricky, what's one word for that future you — like calm, bold, or steady?",
         "What would you call that version of you — any fun nickname that fits?",
         "Even one playful word works for a nickname."
     ],
     "grounding_story": [
-        "Think of an everyday time — at work, school, or with family — when you didn't give up. What comes to mind? Or say skip to move on.",
+        "Think of an everyday time — at work, school, or with family — when you didn't give up. What comes to mind?",
         "Even a tiny moment counts. Does anything come to mind?",
         "It doesn't have to be dramatic — any small time you handled something better than you expected?"
     ],
