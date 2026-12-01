@@ -369,6 +369,13 @@ _WHISPER_HALLUCINATIONS = {
 }
 
 
+_VALID_SHORT_WORDS = {
+    "yes", "yeah", "yep", "yup", "no", "nope", "skip", "pass", "next",
+    "haan", "ha", "nahi", "na", "ok", "okay", "sure", "ready", "calm",
+    "bold", "steady", "done", "stop", "wait", "hi", "hey", "hello", "home",
+}
+
+
 def _clean_whisper_response(data: Dict[str, Any]) -> str:
     """Filter out Whisper silence/noise hallucinations using segment no_speech_prob & logprob."""
     segments = data.get("segments")
@@ -382,18 +389,15 @@ def _clean_whisper_response(data: Dict[str, Any]) -> str:
             avg_logprob = float(seg.get("avg_logprob", 0.0) or 0.0)
             norm = re.sub(r"[^\w\s']", "", seg_text.lower()).strip()
 
-            # Drop high no-speech or very low-confidence noise segments. Tightened from
-            # 0.55/-1.2 since background chatter/distant talk was slipping through as
-            # low-but-nonzero confidence "speech".
-            if no_speech >= 0.42 or avg_logprob <= -0.85:
+            # Drop high no-speech or very low-confidence noise segments.
+            if no_speech >= 0.45 or avg_logprob <= -0.95:
                 continue
             # Drop classic Whisper silence hallucinations ("Thank you.", "I am a very happy person.")
             if norm in _WHISPER_HALLUCINATIONS and (no_speech >= 0.15 or avg_logprob <= -0.45 or idx == len(segments) - 1):
                 continue
-            # Ultra-short one-word fragments ("so", "the", "um") with anything less than
-            # strong confidence are almost always mic bleed/noise, not a real utterance.
+            # Drop random 1-word mic bleed/noise, EXCEPT valid 1-word answers/commands ("yes", "skip", "haan").
             word_count = len(norm.split())
-            if word_count <= 1 and (no_speech >= 0.25 or avg_logprob <= -0.6):
+            if word_count <= 1 and norm not in _VALID_SHORT_WORDS and (no_speech >= 0.25 or avg_logprob <= -0.6):
                 continue
             kept.append(seg_text)
         return " ".join(kept).strip()
