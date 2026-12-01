@@ -768,10 +768,10 @@ export default function MirrorChamber() {
           return;
         }
 
-        // Release lock so performTurnRequest immediately renders the user's
+        // Release lock so sendTurn immediately renders the user's
         // transcript bubble and sends /api/chat without waiting on STT+LLM together.
         isTurnInFlightRef.current = false;
-        await performTurnRequest(transcript, false, durationSec, false);
+        await sendTurn(transcript, false, durationSec, false);
       } catch (err: unknown) {
         isTurnInFlightRef.current = false;
         if (err instanceof Error && err.name === "AbortError") {
@@ -787,7 +787,7 @@ export default function MirrorChamber() {
         }
       }
     },
-    [performTurnRequest, updateStatus]
+    [sendTurn, updateStatus]
   );
 
   const initWhisperVAD = useCallback(async (): Promise<boolean> => {
