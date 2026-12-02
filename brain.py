@@ -952,6 +952,18 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
             return f"{prefix}{ack}", "pride_2027", user_msg
 
         if target_field == "movie_scene":
+            nick_match = re.search(
+                r"(?:,?\s*(?:and\s+)?(?:nickname|call\s+(?:me|her|him|myself)|name\s+(?:it|her|him|myself))\s+([A-Za-z][A-Za-z\s'-]{1,28}))",
+                user_msg,
+                re.IGNORECASE,
+            )
+            if nick_match:
+                extracted_nick = nick_match.group(1).strip(" .,!?\"'")
+                if extracted_nick:
+                    self.manifestation_data["character_name"] = extracted_nick
+                scene_only = user_msg[:nick_match.start()].strip(" ,.-")
+                if len(scene_only) >= 6:
+                    return f"{prefix}I can picture that.", "movie_scene", scene_only
             if is_evasive or is_bare_confirmation or len(msg_lower) < 4:
                 if attempts <= 1:
                     return f"{prefix}No rush — just picture one ordinary moment, morning or evening, wherever feels right.", None, None
@@ -1126,6 +1138,13 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                     self.user_name = fallback_name
                     self.manifestation_data["user_name"] = self.user_name
             hero_response = reply.strip()
+            # Never leak the final close line prematurely while still in GATHER.
+            hero_response = re.sub(
+                r"\s*Consider your manifestation ready\.\s*We'll come back to you within the next 15 days with a surprise\.?",
+                "",
+                hero_response,
+                flags=re.IGNORECASE,
+            ).strip()
             # Clean stray unbalanced leading/trailing quote marks (e.g. `Steady Arjun"—`)
             if hero_response.count('"') % 2 == 1:
                 hero_response = re.sub(r'^([^"]+)"', r'\1', hero_response, count=1)
