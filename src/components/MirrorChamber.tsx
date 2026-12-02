@@ -1155,7 +1155,7 @@ export default function MirrorChamber() {
     try {
       recorder = new MediaRecorder(mediaStreamRef.current!, {
         mimeType,
-        audioBitsPerSecond: 16000,
+        audioBitsPerSecond: 12000,
       });
     } catch {
       recorder = new MediaRecorder(mediaStreamRef.current!, { mimeType });
@@ -1168,14 +1168,13 @@ export default function MirrorChamber() {
         audioChunksRef.current.push(e.data);
         return;
       }
-      // Before speech starts, keep only the container header chunk[0] plus up to
-      // 3 recent pre-roll chunks (~750ms) so long pre-speech silences aren't uploaded.
+      // Before speech starts, keep only the container header chunk[0] plus 1
+      // recent pre-roll chunk (~250ms) so uploads stay tiny and fast.
       if (audioChunksRef.current.length === 0) {
         audioChunksRef.current.push(e.data);
       } else {
         const header = audioChunksRef.current[0];
-        const preRoll = audioChunksRef.current.slice(1).slice(-2);
-        audioChunksRef.current = [header, ...preRoll, e.data];
+        audioChunksRef.current = [header, e.data];
       }
     };
 
@@ -1282,9 +1281,8 @@ export default function MirrorChamber() {
         }
         if (vadHasSpeechRef.current && !vadSilenceTimerRef.current) {
           const spokenMs = Date.now() - utteranceStartTimeRef.current;
-          // Short answers ("yes", "skip", name) wrap up quickly at 900ms;
-          // longer thoughts get 1450ms so mid-sentence pauses aren't cut off.
-          const pauseMs = spokenMs < 1800 ? 900 : 1450;
+          // Snappy end-of-turn: 550ms for short replies, 950ms for longer thoughts.
+          const pauseMs = spokenMs < 1800 ? 550 : 950;
           vadSilenceTimerRef.current = setTimeout(() => {
             vadSilenceTimerRef.current = null;
             if (
