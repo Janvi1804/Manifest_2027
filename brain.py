@@ -219,7 +219,7 @@ class HeroBrain:
 
     def _is_explicit_close_or_mirror(self, user_msg: str) -> Optional[str]:
         msg_l = (user_msg or "").lower().strip()
-        if any(p in msg_l for p in ("wrap up", "we are done", "we're done", "that's all", "end session", "create my board", "ready for my board", "bas itna hi", "ho gaya")):
+        if any(p in msg_l for p in ("wrap up", "wrap it up", "finish up", "we are done", "we're done", "that's all", "end session", "create my board", "ready for my board", "bas itna hi", "ho gaya")):
             return "close"
         if any(p in msg_l for p in ("summarize", "my mirror", "manifestation board", "ready to wrap")):
             return "mirror"
@@ -518,7 +518,7 @@ class HeroBrain:
             return
         msg_l = clean.lower()
 
-        # 1. Correction detection & invalidation
+        # 1. Correction detection & invalidation (only when user isn't refining a goal with "not just X, I want Y")
         if any(m in msg_l for m in ("not what i meant", "you misunderstood", "no, i meant", "actually i meant", "nahi mera matlab", "galat samjhe")):
             self.memory.apply_correction(clean, turn_idx)
             return
@@ -528,24 +528,42 @@ class HeroBrain:
             self.memory.reject_topic(clean)
             return
 
-        # 3. Explicit name
-        if not self.user_name:
+        # Look at Hero's immediately preceding turn for contextual insight extraction
+        prev_hero = next((h["text"].lower() for h in reversed(self.history[:-1]) if h.get("speaker") == "hero"), "")
+
+        # 3. Explicit name (only if not answering a future character-nickname prompt)
+        is_nickname_prompt = any(k in prev_hero for k in ("character name", "call him", "call her", "nickname", "label for this chapter"))
+        if not self.user_name and not is_nickname_prompt:
             ext = self._extract_name(clean)
             if ext:
                 self.memory.set_manifestation_insight("user_name", ext, turn_idx, clean, explicit=True, confidence=0.9)
                 self._sync_user_name_from_memory()
 
-        # 4. Lightweight organic insight capture (marked inferred unless explicitly framed)
-        if any(k in msg_l for k in ("2026", "last year", "iss saal", "started my", "launched", "managed", "built", "survived")):
+        # 4. Contextual & keyword insight capture for Manifestation Board
+        if is_nickname_prompt and len(clean.split()) <= 10:
+            nick_m = re.search(r"(?:call (?:me|him|her)|name (?:him|her|it))\s+[\"']?([A-Za-z0-9\-\s]{2,35})[\"']?", clean, re.IGNORECASE)
+            nick_val = (nick_m.group(1) if nick_m else clean).strip(" .!\"'")
+            if nick_val:
+                self.memory.set_manifestation_insight("character_name", nick_val, turn_idx, clean, explicit=True, confidence=0.9)
+
+        if any(k in msg_l for k in ("2026", "last year", "iss saal", "started my", "launched", "managed", "built", "survived", "ran a")):
             if not self.memory.manifestation.get("pride_2026"):
-                self.memory.set_manifestation_insight("pride_2026", clean, turn_idx, clean, explicit=False, confidence=0.75)
-        if any(k in msg_l for k in ("2027", "next year", "want to ", "hope to", "chahiye", "retainer", "calmer", "peaceful")):
-            if not self.memory.manifestation.get("pride_2027"):
-                self.memory.set_manifestation_insight("pride_2027", clean, turn_idx, clean, explicit=False, confidence=0.75)
-        if any(k in msg_l for k in ("morning", "balcony", "coffee", "tea", "studio", "walk", "subah")):
-            self.memory.set_manifestation_insight("movie_scene", clean, turn_idx, clean, explicit=False, confidence=0.7)
-        if any(k in msg_l for k in ("college", "back in", "years ago", "earlier", "pehle")):
-            self.memory.set_manifestation_insight("grounding_story", clean, turn_idx, clean, explicit=False, confidence=0.75)
+                self.memory.set_manifestation_insight("pride_2026", clean, turn_idx, clean, explicit=False, confidence=0.8)
+
+        if any(k in msg_l for k in ("2027", "next year", "want to ", "i want ", "hope to", "chahiye", "retainer", "calmer", "peaceful")):
+            # Allow refinement (e.g. "not just ship it, I want 500 paying users") to update pride_2027
+            self.memory.set_manifestation_insight("pride_2027", clean, turn_idx, clean, explicit=False, confidence=0.8)
+
+        if any(k in prev_hero for k in ("scene", "normal day", "normal tuesday", "picture")) or any(
+            k in msg_l for k in ("morning", "evening", "balcony", "coffee", "tea", "studio", "walk", "subah", "laptop", "friday")
+        ):
+            if not is_nickname_prompt and len(clean.split()) >= 4:
+                self.memory.set_manifestation_insight("movie_scene", clean, turn_idx, clean, explicit=False, confidence=0.8)
+
+        if any(k in prev_hero for k in ("in the past", "already showed", "already been", "moment from your past")) or any(
+            k in msg_l for k in ("college", "in school", "back in", "years ago", "earlier", "pehle")
+        ):
+            self.memory.set_manifestation_insight("grounding_story", clean, turn_idx, clean, explicit=False, confidence=0.8)
 
         # Preserve meaningful narrative notes for long-conversation recall
         if len(clean.split()) >= 6:
