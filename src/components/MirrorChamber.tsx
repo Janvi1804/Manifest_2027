@@ -1554,25 +1554,48 @@ export default function MirrorChamber() {
           ? `data:audio/mpeg;base64,${audioBase64}`
           : buildTtsUrl(chunks[0]);
 
-        // Prefetch the rest of the reply in parallel while the first sentence plays.
+        // Prefetch the rest of the reply in parallel (with a 6s timeout so a slow
+        // second TTS chunk can never freeze the UI on "Hero is speaking...").
         const secondChunkPromise: Promise<string | null> =
           chunks.length > 1
-            ? fetch(buildTtsUrl(chunks[1]))
-                .then(async (r) => {
-                  if (!r.ok) return null;
-                  const blob = await r.blob();
-                  const objUrl = URL.createObjectURL(blob);
-                  tempObjectUrls.push(objUrl);
-                  return objUrl;
-                })
-                .catch(() => buildTtsUrl(chunks[1]))
+            ? (() => {
+                const c2Controller = new AbortController();
+                const c2Timer = setTimeout(() => c2Controller.abort(), 6000);
+                return fetch(buildTtsUrl(chunks[1]), { signal: c2Controller.signal })
+                  .then(async (r) => {
+                    clearTimeout(c2Timer);
+                    if (!r.ok) return null;
+                    const blob = await r.blob();
+                    const objUrl = URL.createObjectURL(blob);
+                    tempObjectUrls.push(objUrl);
+                    return objUrl;
+                  })
+                  .catch(() => {
+                    clearTimeout(c2Timer);
+                    return null;
+                  });
+              })()
             : Promise.resolve(null);
 
         const audio = sharedAudioElRef.current || new Audio();
         currentAudioRef.current = audio;
 
+        let startWatchdog: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+          if (!messageRendered && isHeroSpeakingRef.current && speechPlaybackTokenRef.current === myToken) {
+            finishHeroTurn();
+          }
+        }, 8000);
+
+        const clearStartWatchdog = () => {
+          if (startWatchdog) {
+            clearTimeout(startWatchdog);
+            startWatchdog = null;
+          }
+        };
+
         const playChunk = async (url: string, isFinalChunk: boolean) => {
           if (speechPlaybackTokenRef.current !== myToken) {
+            clearStartWatchdog();
             cleanupTempUrls();
             return;
           }
@@ -1580,29 +1603,38 @@ export default function MirrorChamber() {
           audio.preservesPitch = true;
           audio.playbackRate = 1.0;
           audio.onplaying = () => {
+            clearStartWatchdog();
             revealMessage();
             watchForBargeIn();
           };
-          audio.onerror = finishHeroTurn;
+          audio.onerror = () => {
+            clearStartWatchdog();
+            finishHeroTurn();
+          };
           audio.onended = async () => {
-            if (speechPlaybackTokenRef.current !== myToken) {
-              cleanupTempUrls();
-              return;
-            }
-            if (!isFinalChunk) {
-              const nextUrl = await secondChunkPromise;
-              if (nextUrl && speechPlaybackTokenRef.current === myToken) {
-                await playChunk(nextUrl, true);
+            try {
+              if (speechPlaybackTokenRef.current !== myToken) {
+                cleanupTempUrls();
                 return;
               }
+              if (!isFinalChunk) {
+                const nextUrl = await secondChunkPromise;
+                if (nextUrl && speechPlaybackTokenRef.current === myToken) {
+                  await playChunk(nextUrl, true);
+                  return;
+                }
+              }
+              finishHeroTurn();
+            } catch {
+              finishHeroTurn();
             }
-            finishHeroTurn();
           };
           await audio.play();
         };
 
-        const safetyTimeoutMs = Math.min(40000, Math.max(15000, text.length * 95));
+        const safetyTimeoutMs = Math.min(25000, Math.max(10000, text.length * 75));
         audioSafetyTimerRef.current = setTimeout(() => {
+          clearStartWatchdog();
           if (isHeroSpeakingRef.current && speechPlaybackTokenRef.current === myToken) {
             finishHeroTurn();
           }
