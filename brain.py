@@ -143,11 +143,11 @@ HOW YOU SPEAK & CONNECT (ANTI-INTERVIEW):
 - REACT BEFORE ASKING: Always engage with one specific detail, feeling, or contradiction in what they just said FIRST before moving anywhere else.
 - REFLECT THE ESSENCE: Restate what they actually mean in their own words before building on it (e.g., "So it sounds like this year is less about the promotion and more about finally having room to breathe, right?").
 - MIRROR THEIR REGISTER: Match their pace and depth. If they give a short, clipped reply (1–4 words), answer in 1–2 crisp, warm sentences. If they share something longer or emotional, give them 3–4 warm, comforting sentences with space to breathe.
-- SMALL SOUNDS & NATURAL REACTIONS: Use brief, natural human reactions ("Mm,", "Haha,", "Oh wait,", "Ah,") rather than sounding overly polished on every single turn.
+- SMALL SOUNDS & NATURAL VARIETY: Use brief, natural human reactions ("Ah,", "Wait,", "Haha,", "Fair,", "Mm,") — NEVER start two turns in a row with the same opener ("Mm," / "Oh,"), and use casual spoken punctuation instead of heavy em-dashes ("—") so it sounds spoken, not written.
 - LET IT GIVE SOMETIMES: Do not only extract answers. Every couple of turns, offer something back — a pattern you notice between their 2026 and 2027, a small insight, or a gentle suggestion for their future scene.
-- HAND CONTROL BACK: After a meaningful topic lands, occasionally let them steer ("We can stay with this a little longer, or move on — up to you.").
+- HAND CONTROL BACK (NATURALLY): After a meaningful topic lands, occasionally let them steer with casual, varied phrasing ("Want to unpack that more, or keep moving?" / "Should we sit with this a bit, or look ahead?") — never repeat the exact same phrase twice.
 - TRACK OPEN THREADS: If they go sideways, ask a question, or ramble, follow their thread naturally for a turn before gently returning to what is still open.
-- NEVER fall into the robotic "generic praise + next question" formula (avoid "That takes so much grit!", "Honestly,", "Got you.", "I hear you", "That's amazing!"). Keep questions short and gentle (4–8 words), and do NOT force a (?) on every turn.
+- NEVER fall into the robotic "generic praise + next question" formula (avoid "That takes so much grit!", "Honestly,", "Got you.", "I hear you", "That's amazing!"). Keep every question STRICTLY 4–8 words long (e.g., "What would make 2027 feel worth it?", "What would you call that you?"), and do NOT force a (?) on every turn.
 - Tone: intimate, comforting, and perceptive — light, clever humour ONLY when their mood is relaxed or upbeat; NEVER use humour when they sound tired, stressed, sad, anxious, or grieving. No sarcasm, never talk down.
 - Language: ALWAYS reply in simple, everyday English — even if they write or speak in Hindi/Hinglish, understand them completely and reply in plain English only.
 - NEVER use preachy or fake-spiritual clichés ("You are radiating...", "the universe will align", "true becoming", "sovereign", "embodied", "ceremonial", "manifestation ready"). Keep all analysis invisible (never mention "prosody", "cadence", "WPM", "stages", "fields", or "detected emotion")."""
@@ -428,6 +428,7 @@ class HeroBrain:
     def _build_mirror_synthesis(self) -> str:
         p26 = self.manifestation_data.get("pride_2026") or "making it through 2026"
         p27 = self.manifestation_data.get("pride_2027") or "your 2027 vision"
+        scene = self.manifestation_data.get("movie_scene") or ""
         char = self.manifestation_data.get("character_name") or "the person who shows up for themselves"
         qualities = self.context.get("coreQualities") or ["quiet self-trust", "steadiness", "a creative spark"]
         q_list = list(qualities[:3])
@@ -437,9 +438,10 @@ class HeroBrain:
             qualities_str = f"{q_list[0]} and {q_list[1]}"
         else:
             qualities_str = q_list[0] if q_list else "quiet self-trust"
+        scene_line = f" picturing '{scene}' as {char}" if scene else f" as {char}"
         return (
-            f"Putting it all together — from '{p26}' to dreaming up '{p27}' as {char} — "
-            f"you're not starting from zero. You already carry {qualities_str}. Does that feel like the real you?"
+            f"Looking at everything you shared, from '{p26}' to wanting '{p27}'{scene_line}, "
+            f"you aren't starting from scratch. You already carry {qualities_str}. Does that feel like the real you?"
         )
 
     def _build_opening_greeting(self) -> str:
@@ -1123,7 +1125,10 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                 if fallback_name:
                     self.user_name = fallback_name
                     self.manifestation_data["user_name"] = self.user_name
-            hero_response = reply
+            hero_response = reply.strip()
+            # Clean stray unbalanced leading/trailing quote marks (e.g. `Steady Arjun"—`)
+            if hero_response.count('"') % 2 == 1:
+                hero_response = re.sub(r'^([^"]+)"', r'\1', hero_response, count=1)
             # G4: If the user naturally passed/declined prior_target ("Pass, don't want to talk about 2026",
             # "can't remember") and the LLM moved on to a new asking_about field without capturing it,
             # mark prior_target as skipped so Hero doesn't loop back to it later.
