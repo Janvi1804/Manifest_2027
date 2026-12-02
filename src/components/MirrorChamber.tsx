@@ -1172,13 +1172,13 @@ export default function MirrorChamber() {
         audioChunksRef.current.push(e.data);
         return;
       }
-      // Before speech starts, keep the container header chunk[0] plus up to 2
-      // recent pre-roll chunks (~500ms) so the start of speech is never clipped.
+      // Before speech starts, keep the container header chunk[0] plus up to 3
+      // recent pre-roll chunks (~750ms) so the start of speech is never clipped.
       if (audioChunksRef.current.length === 0) {
         audioChunksRef.current.push(e.data);
       } else {
         const header = audioChunksRef.current[0];
-        const preRoll = audioChunksRef.current.slice(1).slice(-1);
+        const preRoll = audioChunksRef.current.slice(1).slice(-2);
         audioChunksRef.current = [header, ...preRoll, e.data];
       }
     };
@@ -1285,8 +1285,8 @@ export default function MirrorChamber() {
         }
         if (vadHasSpeechRef.current && !vadSilenceTimerRef.current) {
           const spokenMs = Date.now() - utteranceStartTimeRef.current;
-          // Snappy end-of-turn: 450ms for short replies, 750ms for longer thoughts.
-          const pauseMs = spokenMs < 1500 ? 450 : 750;
+          // Give natural breathing/thinking room so mid-sentence pauses aren't cut off.
+          const pauseMs = spokenMs < 1800 ? 1100 : 1650;
           vadSilenceTimerRef.current = setTimeout(() => {
             vadSilenceTimerRef.current = null;
             if (
