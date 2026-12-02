@@ -532,7 +532,14 @@ class HeroBrain:
         prev_hero = next((h["text"].lower() for h in reversed(self.history[:-1]) if h.get("speaker") == "hero"), "")
 
         # 3. Explicit name (only if not answering a future character-nickname prompt)
-        is_nickname_prompt = any(k in prev_hero for k in ("character name", "call him", "call her", "nickname", "label for this chapter"))
+        is_nickname_prompt = any(
+            k in prev_hero
+            for k in (
+                "character name", "call him", "call her", "nickname",
+                "label for this chapter", "name that version", "name this version",
+                "name the version", "call that version",
+            )
+        )
         if not self.user_name and not is_nickname_prompt:
             ext = self._extract_name(clean)
             if ext:
@@ -541,9 +548,9 @@ class HeroBrain:
 
         # 4. Contextual & keyword insight capture for Manifestation Board
         if is_nickname_prompt and len(clean.split()) <= 10:
-            nick_m = re.search(r"(?:call (?:me|him|her)|name (?:him|her|it))\s+[\"']?([A-Za-z0-9\-\s]{2,35})[\"']?", clean, re.IGNORECASE)
+            nick_m = re.search(r"(?:call (?:me|him|her)|name (?:him|her|it)|maybe)\s+[\"']?([A-Za-z0-9\-\s]{2,35})[\"']?", clean, re.IGNORECASE)
             nick_val = (nick_m.group(1) if nick_m else clean).strip(" .!\"'")
-            if nick_val:
+            if nick_val and not any(w in nick_val.lower() for w in ("skip", "don't want", "dont want", "no nickname")):
                 self.memory.set_manifestation_insight("character_name", nick_val, turn_idx, clean, explicit=True, confidence=0.9)
 
         if any(k in msg_l for k in ("2026", "last year", "iss saal", "started my", "launched", "managed", "built", "survived", "ran a")):
@@ -551,18 +558,18 @@ class HeroBrain:
                 self.memory.set_manifestation_insight("pride_2026", clean, turn_idx, clean, explicit=False, confidence=0.8)
 
         if any(k in msg_l for k in ("2027", "next year", "want to ", "i want ", "hope to", "chahiye", "retainer", "calmer", "peaceful")):
-            # Allow refinement (e.g. "not just ship it, I want 500 paying users") to update pride_2027
             self.memory.set_manifestation_insight("pride_2027", clean, turn_idx, clean, explicit=False, confidence=0.8)
 
         if any(k in prev_hero for k in ("scene", "normal day", "normal tuesday", "picture")) or any(
-            k in msg_l for k in ("morning", "evening", "balcony", "coffee", "tea", "studio", "walk", "subah", "laptop", "friday")
+            k in msg_l for k in ("morning", "evening", "balcony", "coffee", "tea", "studio", "walk", "subah", "laptop", "friday", "saturday", "garage", "couch")
         ):
-            if not is_nickname_prompt and len(clean.split()) >= 4:
+            if not is_nickname_prompt and len(clean.split()) >= 5:
                 self.memory.set_manifestation_insight("movie_scene", clean, turn_idx, clean, explicit=False, confidence=0.8)
 
-        if any(k in prev_hero for k in ("in the past", "already showed", "already been", "moment from your past")) or any(
-            k in msg_l for k in ("college", "in school", "back in", "years ago", "earlier", "pehle")
-        ):
+        if (
+            any(k in prev_hero for k in ("in the past", "already showed", "already been", "moment from your past", "carve out"))
+            or any(k in msg_l for k in ("college", "in school", "back in", "years ago", "earlier", "pehle"))
+        ) and len(clean.split()) >= 6:
             self.memory.set_manifestation_insight("grounding_story", clean, turn_idx, clean, explicit=False, confidence=0.8)
 
         # Preserve meaningful narrative notes for long-conversation recall
@@ -605,8 +612,10 @@ class HeroBrain:
         if m.get("movie_scene"):
             pieces.append(f"with moments like {m['movie_scene']}")
         if not pieces:
-            return f"{prefix}thank you for talking through all of this with me. Does this feel like a good place to wrap up, or is there anything else on your mind?"
-        return f"{prefix}{' '.join(pieces)} — it all points to something grounded for you. Does that feel accurate, or would you change anything?"
+            body = "thank you for talking through all of this with us. Does this feel like a good place to wrap up, or is there anything else on your mind?"
+            return f"{prefix}{body[0].upper() + body[1:] if not prefix else body}"
+        body = f"{' '.join(pieces)} — it all points to something grounded for you. Does that feel accurate, or would you change anything?"
+        return f"{prefix}{body[0].upper() + body[1:] if not prefix else body}"
 
     def _prepare_turn_context(
         self, user_message: str, was_interrupted: bool, audio_duration_sec: float, interrupted_heard_text: str = ""
@@ -740,7 +749,9 @@ class HeroBrain:
             if not self.mirror_text_sent:
                 self.mirror_text_sent = True
                 if llm_reply:
-                    return self._post_process_reply(llm_reply, user_msg_clean), src
+                    processed = self._post_process_reply(llm_reply, user_msg_clean)
+                    if processed != self._fallback_turn(user_msg_clean, self.memory.language):
+                        return processed, src
                 return self._build_mirror_summary(), "ceremonial"
             self.mirror_turns += 1
             affirm_words = {"yes", "yeah", "yep", "true", "haan", "ha", "ji", "done", "finish", "ready"}
@@ -754,7 +765,9 @@ class HeroBrain:
                 self.phase = "MIRROR"
                 self.mirror_text_sent = True
                 if llm_reply:
-                    return self._post_process_reply(llm_reply, user_msg_clean), src
+                    processed = self._post_process_reply(llm_reply, user_msg_clean)
+                    if processed != self._fallback_turn(user_msg_clean, self.memory.language):
+                        return processed, src
                 return self._build_mirror_summary(), "ceremonial"
             self.phase = "DONE"
             self.is_finished = True
