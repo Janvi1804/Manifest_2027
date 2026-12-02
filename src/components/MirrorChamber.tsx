@@ -680,11 +680,19 @@ export default function MirrorChamber() {
 
       const MAX_ATTEMPTS = 3;
       for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+        let timedOut = false;
+        const attemptController = new AbortController();
+        const onParentAbort = () => attemptController.abort();
+        controller.signal.addEventListener("abort", onParentAbort, { once: true });
+        const attemptTimer = setTimeout(() => {
+          timedOut = true;
+          attemptController.abort();
+        }, 14000);
         try {
           const resp = await fetch("/api/chat", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: controller.signal,
+            signal: attemptController.signal,
             body: JSON.stringify({
               session_id: currentSessionIdRef.current,
               user_message: userMessage,
@@ -703,6 +711,8 @@ export default function MirrorChamber() {
               audio_duration_sec: durationSec,
             }),
           });
+          clearTimeout(attemptTimer);
+          controller.signal.removeEventListener("abort", onParentAbort);
 
           if (!isCallActiveRef.current && !isManualText) {
             isTurnInFlightRef.current = false;
@@ -718,7 +728,9 @@ export default function MirrorChamber() {
           applyTurnResponse(data);
           return;
         } catch (err: unknown) {
-          if (err instanceof Error && err.name === "AbortError") {
+          clearTimeout(attemptTimer);
+          controller.signal.removeEventListener("abort", onParentAbort);
+          if (err instanceof Error && err.name === "AbortError" && !timedOut) {
             if (currentTurnAbortControllerRef.current === controller) {
               isTurnInFlightRef.current = false;
             }
@@ -822,11 +834,15 @@ export default function MirrorChamber() {
         const sttUrl = contextRef.current.user_name
           ? `/api/stt?user_name=${encodeURIComponent(contextRef.current.user_name)}`
           : "/api/stt";
+        const sttController = new AbortController();
+        const sttTimer = setTimeout(() => sttController.abort(), 10000);
         const sttResp = await fetch(sttUrl, {
           method: "POST",
           headers: { "Content-Type": mimeType },
+          signal: sttController.signal,
           body: audioBlob,
         });
+        clearTimeout(sttTimer);
         if (!isCallActiveRef.current) {
           isTurnInFlightRef.current = false;
           return;

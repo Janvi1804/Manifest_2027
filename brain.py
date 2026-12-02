@@ -243,7 +243,12 @@ class HeroBrain:
             cleaned_lower = cleaned.lower()
             if cleaned_lower in cls.COMMON_GREETINGS:
                 return None
-            raw_words = [w for w in cleaned.split() if w.lower() not in cls.COMMON_GREETINGS and w.lower() not in ["it's", "its", "here", "friend"]]
+            raw_words = [
+                w.strip(".,!?")
+                for w in cleaned.split()
+                if w.lower().strip(".,!?") not in cls.COMMON_GREETINGS
+                and w.lower().strip(".,!?") not in ["it's", "its", "here", "friend"]
+            ]
             if not raw_words or len(raw_words) > 3:
                 return None
             if any(w.lower().strip(".,!?") in cls.NON_NAME_WORDS for w in raw_words):
