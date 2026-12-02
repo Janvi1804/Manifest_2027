@@ -390,8 +390,8 @@ def _clean_whisper_response(data: Dict[str, Any]) -> str:
             comp_ratio = float(seg.get("compression_ratio", 0.0) or 0.0)
             norm = re.sub(r"[^\w\s']", "", seg_text.lower()).strip()
 
-            # Drop high no-speech, low-confidence noise, or repetitive Whisper loops.
-            if no_speech >= 0.40 or avg_logprob <= -0.80 or comp_ratio >= 2.4:
+            # Drop high no-speech, very low-confidence noise, or repetitive Whisper loops.
+            if no_speech >= 0.55 or avg_logprob <= -1.10 or comp_ratio >= 2.4:
                 continue
             # Drop classic Whisper silence hallucinations ("Thank you.", "I am a very happy person.")
             if norm in _WHISPER_HALLUCINATIONS and (no_speech >= 0.15 or avg_logprob <= -0.45 or idx == len(segments) - 1):
