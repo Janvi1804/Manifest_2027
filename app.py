@@ -387,10 +387,11 @@ def _clean_whisper_response(data: Dict[str, Any]) -> str:
                 continue
             no_speech = float(seg.get("no_speech_prob", 0.0) or 0.0)
             avg_logprob = float(seg.get("avg_logprob", 0.0) or 0.0)
+            comp_ratio = float(seg.get("compression_ratio", 0.0) or 0.0)
             norm = re.sub(r"[^\w\s']", "", seg_text.lower()).strip()
 
-            # Drop high no-speech or very low-confidence noise segments.
-            if no_speech >= 0.55 or avg_logprob <= -1.15:
+            # Drop high no-speech, low-confidence noise, or repetitive Whisper loops.
+            if no_speech >= 0.40 or avg_logprob <= -0.80 or comp_ratio >= 2.4:
                 continue
             # Drop classic Whisper silence hallucinations ("Thank you.", "I am a very happy person.")
             if norm in _WHISPER_HALLUCINATIONS and (no_speech >= 0.15 or avg_logprob <= -0.45 or idx == len(segments) - 1):
@@ -421,12 +422,8 @@ async def _transcribe_whisper_bytes(audio_bytes: bytes, content_type: str = "aud
     form.add_field("temperature", "0")
     form.add_field("response_format", "verbose_json")
     clean_name = re.sub(r"[^A-Za-z\s'-]", "", (user_name or "")).strip()[:40]
-    prompt_hint = (
-        f"Manifest 2027, a calm conversation with {clean_name} about personal goals, nicknames, and milestones."
-        if clean_name
-        else "Manifest 2027, a calm conversation about personal goals and milestones."
-    )
-    form.add_field("prompt", prompt_hint)
+    if clean_name:
+        form.add_field("prompt", f"Speaker name: {clean_name}.")
 
     session = await _get_http_session()
     owns_session = session is None

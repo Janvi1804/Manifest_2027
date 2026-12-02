@@ -1225,9 +1225,9 @@ export default function MirrorChamber() {
     // the floor (and therefore the speech threshold) collapse to ~0.
     let ambientRms = 0.015;
     let ambientSampleCount = 0;
-    const MIN_SPEECH_RMS = 0.028;
-    const AMBIENT_MULTIPLIER = 2.0;
-    const SPEECH_SUSTAIN_MS = 200;
+    const MIN_SPEECH_RMS = 0.048;
+    const AMBIENT_MULTIPLIER = 2.5;
+    const SPEECH_SUSTAIN_MS = 280;
 
     const monitorVolume = () => {
       if (
