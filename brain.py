@@ -1157,6 +1157,11 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
             # Clean stray unbalanced leading/trailing quote marks (e.g. `Steady Arjun"—`)
             if hero_response.count('"') % 2 == 1:
                 hero_response = re.sub(r'^([^"]+)"', r'\1', hero_response, count=1)
+            # Never ship a half-written clause if the LLM stopped without sentence punctuation
+            if hero_response and hero_response[-1] not in '.!?"\'':
+                trimmed = self._recover_from_truncated_reply(hero_response)
+                if trimmed:
+                    hero_response = trimmed
             # G4: If the user naturally passed/declined prior_target ("Pass, don't want to talk about 2026",
             # "can't remember") and the LLM moved on to a new asking_about field without capturing it,
             # mark prior_target as skipped so Hero doesn't loop back to it later.
