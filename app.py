@@ -703,12 +703,13 @@ def _map_to_groq_orpheus_voice(voice_name: str) -> str:
 
 
 _ORPHEUS_COOLDOWN_UNTIL = 0.0
+USE_GROQ_ORPHEUS = os.getenv("USE_GROQ_ORPHEUS", "false").lower() in ("true", "1", "yes")
 
 
 async def _synthesize_groq_orpheus_wav(text: str, voice_name: str) -> Optional[bytes]:
     """Synthesize expressive WAV audio via Groq Orpheus TTS (canopylabs/orpheus-v1-english)."""
     global _ORPHEUS_COOLDOWN_UNTIL
-    if not GROQ_API_KEY or time.time() < _ORPHEUS_COOLDOWN_UNTIL:
+    if not USE_GROQ_ORPHEUS or not GROQ_API_KEY or time.time() < _ORPHEUS_COOLDOWN_UNTIL:
         return None
     orpheus_voice = _map_to_groq_orpheus_voice(voice_name)
     session = await _get_http_session()
@@ -761,7 +762,7 @@ async def generate_tts(
     edge_voice_name = "en-US-JennyNeural" if "ava" in voice_name.lower() else voice_name
     rate_val = rate if (rate and rate != "+0%") else "+6%"
     pitch_val = pitch if (pitch and pitch != "+0Hz") else "+3Hz"
-    provider_tag = "kokoro" if KOKORO_API_URL else ("groq-orpheus" if (GROQ_API_KEY and time.time() >= _ORPHEUS_COOLDOWN_UNTIL) else "edge")
+    provider_tag = "kokoro" if KOKORO_API_URL else ("groq-orpheus" if (USE_GROQ_ORPHEUS and GROQ_API_KEY and time.time() >= _ORPHEUS_COOLDOWN_UNTIL) else "edge")
     
     cache_key = f"{provider_tag}_{edge_voice_name}_{rate_val}_{pitch_val}_{text.strip()}"
     if cache_key in TTS_CACHE:
@@ -779,7 +780,7 @@ async def generate_tts(
             }
         )
 
-    if not KOKORO_API_URL and GROQ_API_KEY and time.time() >= _ORPHEUS_COOLDOWN_UNTIL:
+    if not KOKORO_API_URL and USE_GROQ_ORPHEUS and GROQ_API_KEY and time.time() >= _ORPHEUS_COOLDOWN_UNTIL:
         orpheus_voice = _map_to_groq_orpheus_voice(voice_name)
         session = await _get_http_session()
         owns_session = session is None
