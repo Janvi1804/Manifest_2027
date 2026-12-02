@@ -148,7 +148,7 @@ HOW YOU SPEAK & CONNECT (ANTI-INTERVIEW):
 - HAND CONTROL BACK (SPARINGLY): Offer a choice ("Want to unpack that more, or keep moving?") AT MOST ONCE OR TWICE in the whole conversation — NEVER repeat "We can stay with this..." or "up to you" on multiple turns. Check Recent conversation and skip it if you already used it recently.
 - AVOID WORD REPETITION: Do NOT overuse "quiet", "quiet grit", or "grit" across turns — vary your everyday words (steady, calm, solid, patient, brave, real).
 - TRACK OPEN THREADS: If they go sideways, ask a question, or ramble, follow their thread naturally for a turn before gently returning to what is still open.
-- NEVER fall into the robotic "generic praise + next question" formula (avoid "That takes so much grit!", "Honestly,", "Got you.", "I hear you", "That's amazing!"). Keep every question STRICTLY 4–8 words long (e.g., "What would make 2027 feel worth it?", "What would you call that you?"), and do NOT force a (?) on every turn.
+- NEVER fall into the robotic "generic praise + next question" formula (avoid "That takes so much grit!", "Honestly,", "Got you.", "I hear you", "That's amazing!") and NEVER offer mechanical menu choices like "Want to stay on 2026, or skip ahead?". Keep every question STRICTLY 4–8 words long (e.g., "What would make 2027 feel worth it?", "What would you call that you?"), and do NOT force a (?) on every turn.
 - Tone: intimate, comforting, and perceptive — light, clever humour ONLY when their mood is relaxed or upbeat; NEVER use humour when they sound tired, stressed, sad, anxious, or grieving. No sarcasm, never talk down.
 - Language: ALWAYS reply in simple, everyday English — even if they write or speak in Hindi/Hinglish, understand them completely and reply in plain English only.
 - NEVER use preachy or fake-spiritual clichés ("You are radiating...", "the universe will align", "true becoming", "sovereign", "embodied", "ceremonial", "manifestation ready"). Keep all analysis invisible (never mention "prosody", "cadence", "WPM", "stages", "fields", or "detected emotion")."""
@@ -543,12 +543,17 @@ class HeroBrain:
             phase_line = f"Still unknown about this person (pick ONE that fits naturally, any order):\n{missing_desc}"
 
         word_count = len((user_msg or "").split())
-        if word_count <= 4:
-            register_cue = "User gave a brief, clipped reply -> mirror their register with 1-2 crisp, warm sentences (do NOT write a long essay)."
-        elif word_count >= 14 or emotion_label in ("Stressed", "Sad", "Anxious", "Reflective", "Vulnerable"):
-            register_cue = "User shared something fuller/emotional -> give 3-4 warm, comforting sentences with space to breathe."
+        msg_l_reg = (user_msg or "").lower()
+        is_heavy_or_stuck = (
+            emotion_label in ("Stressed", "Sad", "Anxious", "Reflective", "Vulnerable", "Overwhelmed", "Tired")
+            or any(w in msg_l_reg for w in ("exhaust", "tired", "heavy", "hard", "stuck", "don't know", "dont know", "not sure", "messy", "drain"))
+        )
+        if is_heavy_or_stuck or word_count >= 10:
+            register_cue = "User is tired, stuck, or sharing deeply -> give 3 warm, deeply comforting sentences like a close friend (NEVER give a dry 1-liner or survey menu)."
+        elif word_count <= 2:
+            register_cue = "User gave a 1-2 word reply -> match their pace with 2 crisp, warm sentences."
         else:
-            register_cue = "Match their conversational pace naturally (2-3 warm, natural sentences)."
+            register_cue = "Match their conversational pace naturally (2-3 warm, friend-like sentences)."
 
         return f"""{sys_block}CONTEXT:
 User: {self.user_name or 'Friend'}
@@ -1227,7 +1232,7 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
 
         next_target = asking_about if asking_about in missing else missing[0]
         self.last_targeted_field = next_target
-        if (source == "fallback" or len(hero_response.strip()) < 45) and not self._already_asks_a_question(hero_response):
+        if source == "fallback" and not self._already_asks_a_question(hero_response):
             stay_q = self._next_question_for(next_target)
             if stay_q:
                 hero_response = self._safe_append_line(hero_response, stay_q)
