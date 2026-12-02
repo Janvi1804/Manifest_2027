@@ -757,10 +757,10 @@ async def generate_tts(
         return JSONResponse({"error": "Empty text"}, status_code=400)
     
     voice_name = voice or DEFAULT_VOICE
-    # Map Ava to JennyNeural on Edge-TTS for a brighter, warmer, more energetic delivery.
+    # Map Ava to JennyNeural on Edge-TTS for a brighter, warmer, natural delivery.
     edge_voice_name = "en-US-JennyNeural" if "ava" in voice_name.lower() else voice_name
-    rate_val = rate if (rate and rate != "+0%") else "+16%"
-    pitch_val = pitch if (pitch and pitch != "+0Hz") else "+5Hz"
+    rate_val = rate if (rate and rate != "+0%") else "+6%"
+    pitch_val = pitch if (pitch and pitch != "+0Hz") else "+3Hz"
     provider_tag = "kokoro" if KOKORO_API_URL else ("groq-orpheus" if (GROQ_API_KEY and time.time() >= _ORPHEUS_COOLDOWN_UNTIL) else "edge")
     
     cache_key = f"{provider_tag}_{edge_voice_name}_{rate_val}_{pitch_val}_{text.strip()}"

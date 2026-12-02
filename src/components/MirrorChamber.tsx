@@ -896,19 +896,9 @@ export default function MirrorChamber() {
         await ctx.resume();
       }
       const source = ctx.createMediaStreamSource(stream);
-      // Bandpass human-voice frequencies (100Hz-3400Hz) before VAD so AC hum,
-      // fan rumble, and desk thuds don't trigger false recordings.
-      const highpass = ctx.createBiquadFilter();
-      highpass.type = "highpass";
-      highpass.frequency.value = 100;
-      const lowpass = ctx.createBiquadFilter();
-      lowpass.type = "lowpass";
-      lowpass.frequency.value = 3400;
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 1024;
-      source.connect(highpass);
-      highpass.connect(lowpass);
-      lowpass.connect(analyser);
+      source.connect(analyser);
       ctx._analyser = analyser;
       vadAudioCtxRef.current = ctx;
       return true;
@@ -1192,7 +1182,7 @@ export default function MirrorChamber() {
         (Date.now() - whisperRecordingStartRef.current) / 1000;
       // Too small/short a clip is almost always a noise blip rather than real
       // speech, even if the VAD briefly latched on — drop it and keep listening.
-      if (blob.size < 1600 || rawDurationSec < 0.25) {
+      if (blob.size < 650 || rawDurationSec < 0.22) {
         if (
           isCallActiveRef.current &&
           !isHeroSpeakingRef.current &&
@@ -1221,11 +1211,11 @@ export default function MirrorChamber() {
     // so distant chatter/room hum doesn't get mistaken for the user speaking.
     // Seeded a little above true silence so a near-silent room doesn't make
     // the floor (and therefore the speech threshold) collapse to ~0.
-    let ambientRms = 0.015;
+    let ambientRms = 0.010;
     let ambientSampleCount = 0;
-    const MIN_SPEECH_RMS = 0.030;
-    const AMBIENT_MULTIPLIER = 2.3;
-    const SPEECH_SUSTAIN_MS = 200;
+    const MIN_SPEECH_RMS = 0.018;
+    const AMBIENT_MULTIPLIER = 2.2;
+    const SPEECH_SUSTAIN_MS = 160;
     const vadStartedAt = Date.now();
 
     const monitorVolume = () => {
@@ -1572,7 +1562,7 @@ export default function MirrorChamber() {
           }
           audio.src = url;
           audio.preservesPitch = true;
-          audio.playbackRate = 1.15;
+          audio.playbackRate = 1.0;
           audio.onplaying = () => {
             revealMessage();
             watchForBargeIn();
