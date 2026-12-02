@@ -1158,13 +1158,14 @@ export default function MirrorChamber() {
         audioChunksRef.current.push(e.data);
         return;
       }
-      // Before speech starts, keep only the container header chunk[0] plus 1
-      // recent pre-roll chunk (~250ms) so uploads stay tiny and fast.
+      // Before speech starts, keep the container header chunk[0] plus up to 2
+      // recent pre-roll chunks (~500ms) so the start of speech is never clipped.
       if (audioChunksRef.current.length === 0) {
         audioChunksRef.current.push(e.data);
       } else {
         const header = audioChunksRef.current[0];
-        audioChunksRef.current = [header, e.data];
+        const preRoll = audioChunksRef.current.slice(1).slice(-1);
+        audioChunksRef.current = [header, ...preRoll, e.data];
       }
     };
 
@@ -1182,7 +1183,7 @@ export default function MirrorChamber() {
         (Date.now() - whisperRecordingStartRef.current) / 1000;
       // Too small/short a clip is almost always a noise blip rather than real
       // speech, even if the VAD briefly latched on — drop it and keep listening.
-      if (blob.size < 650 || rawDurationSec < 0.22) {
+      if (blob.size < 400 || rawDurationSec < 0.15) {
         if (
           isCallActiveRef.current &&
           !isHeroSpeakingRef.current &&
@@ -1213,10 +1214,9 @@ export default function MirrorChamber() {
     // the floor (and therefore the speech threshold) collapse to ~0.
     let ambientRms = 0.010;
     let ambientSampleCount = 0;
-    const MIN_SPEECH_RMS = 0.018;
-    const AMBIENT_MULTIPLIER = 2.2;
-    const SPEECH_SUSTAIN_MS = 160;
-    const vadStartedAt = Date.now();
+    const MIN_SPEECH_RMS = 0.016;
+    const AMBIENT_MULTIPLIER = 2.0;
+    const SPEECH_SUSTAIN_MS = 100;
 
     const monitorVolume = () => {
       if (
@@ -1243,7 +1243,7 @@ export default function MirrorChamber() {
         ambientRms * AMBIENT_MULTIPLIER
       );
 
-      if (rms > speechThreshold && Date.now() - vadStartedAt > 250) {
+      if (rms > speechThreshold) {
         if (!speechCandidateStart) speechCandidateStart = Date.now();
         if (
           !vadHasSpeechRef.current &&
@@ -1271,8 +1271,8 @@ export default function MirrorChamber() {
         }
         if (vadHasSpeechRef.current && !vadSilenceTimerRef.current) {
           const spokenMs = Date.now() - utteranceStartTimeRef.current;
-          // Snappy end-of-turn: 550ms for short replies, 950ms for longer thoughts.
-          const pauseMs = spokenMs < 1800 ? 550 : 950;
+          // Snappy end-of-turn: 450ms for short replies, 750ms for longer thoughts.
+          const pauseMs = spokenMs < 1500 ? 450 : 750;
           vadSilenceTimerRef.current = setTimeout(() => {
             vadSilenceTimerRef.current = null;
             if (

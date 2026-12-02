@@ -798,7 +798,7 @@ async def generate_tts(
                     "voice": orpheus_voice,
                     "response_format": "wav",
                 },
-                timeout=aiohttp.ClientTimeout(total=2.5, connect=1.5, sock_read=2.0),
+                timeout=aiohttp.ClientTimeout(total=1.8, connect=1.0, sock_read=1.5),
             )
             if resp.status == 200:
                 async def _stream_orpheus_and_cache():
