@@ -162,7 +162,7 @@ function cleanSttTranscript(text: string): string {
 
 function splitIntoSpeechChunks(text: string): string[] {
   const clean = text.trim();
-  if (clean.length <= 95) return [clean];
+  if (clean.length <= 125) return [clean];
   // Split after the first sentence boundary so Hero starts speaking faster
   // while remaining sentences prefetch in parallel.
   const match = clean.match(/^(.{20,}?[.!?])\s+(.{15,})$/);
@@ -1520,7 +1520,7 @@ export default function MirrorChamber() {
                 }
               }
             },
-            whisperEnabledRef.current ? 850 : 200
+            whisperEnabledRef.current ? 450 : 200
           );
         } else {
           setCoreState("core-idle");

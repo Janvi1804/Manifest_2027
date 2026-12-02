@@ -798,7 +798,7 @@ async def generate_tts(
                     "voice": orpheus_voice,
                     "response_format": "wav",
                 },
-                timeout=aiohttp.ClientTimeout(total=4.5, connect=2.0, sock_read=3.5),
+                timeout=aiohttp.ClientTimeout(total=2.5, connect=1.5, sock_read=2.0),
             )
             if resp.status == 200:
                 async def _stream_orpheus_and_cache():
@@ -830,7 +830,7 @@ async def generate_tts(
                 err_txt = await resp.text()
                 print(f"[Groq Orpheus TTS HTTP {resp.status}] {err_txt[:150]}")
                 if resp.status in (400, 401, 403, 429):
-                    _ORPHEUS_COOLDOWN_UNTIL = time.time() + 120.0
+                    _ORPHEUS_COOLDOWN_UNTIL = time.time() + 600.0
                 resp.release()
                 if owns_session:
                     await session.close()
