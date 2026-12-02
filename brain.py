@@ -1227,8 +1227,6 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                 prior_target
                 and prior_target in ("pride_2026", "pride_2027", "movie_scene", "grounding_story")
                 and self._is_field_missing(prior_target)
-                and not captured_field
-                and not getattr(self, "_last_extra_captures", {})
                 and len(user_msg_clean.split()) >= 5
                 and "?" not in user_msg_clean
                 and not any(m in msg_l_norm for m in natural_pass_markers)
