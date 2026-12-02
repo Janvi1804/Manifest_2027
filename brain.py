@@ -555,13 +555,24 @@ class HeroBrain:
         else:
             register_cue = "Match their conversational pace naturally (2-3 warm, friend-like sentences)."
 
+        recent_hero_qs = sum(
+            1 for h in self.history[-4:]
+            if h.get("speaker") == "hero" and h.get("text", "").strip().endswith("?")
+        )
+        flow_cue = (
+            "FLOW CUE (CRITICAL): Your last 2 replies both ended with a question. Do NOT end this turn with a '?' — "
+            "give a warm, empathetic, friend-like reaction/observation and let the conversation breathe."
+            if recent_hero_qs >= 2 and self.phase == "GATHER" and missing
+            else ""
+        )
+
         return f"""{sys_block}CONTEXT:
 User: {self.user_name or 'Friend'}
 {phase_line}
 Already known (DO NOT re-ask these): {known_str}
 {extra_line}Emotion & Pace: {emotion_label} | {pace_label}{f' | Cue: {guidance_cue}' if guidance_cue else ''}
 Register Cue: {register_cue}
-Recent conversation:
+{flow_cue + chr(10) if flow_cue else ''}Recent conversation:
 {history_str}
 Latest user message: "{user_msg}"
 
@@ -1186,6 +1197,28 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
             ):
                 self.skipped_fields.add(prior_target)
             elif (
+                prior_target == "character_name"
+                and self._is_field_missing("character_name")
+                and not captured_field
+                and any(p in msg_l_norm for p in ("like that", "love that", "love it", "sounds good", "that works", "yes", "yeah", "yep", "sure", "perfect", "cool"))
+                and len(self.history) >= 2
+            ):
+                # User accepted a nickname Hero just suggested (e.g. "simply Unfiltered" + "Yeah, I like that.")
+                prev_hero = next((h["text"] for h in reversed(self.history[:-1]) if h.get("speaker") == "hero"), "")
+                sug_match = re.search(
+                    r"(?:simply|call (?:you|it|her|him)|how about|word (?:that )?comes to mind is|nickname(?:\s+like)?)\s+[\"']?([A-Z][A-Za-z0-9' -]{1,24})[\"']?",
+                    prev_hero,
+                )
+                if sug_match:
+                    self.manifestation_data["character_name"] = sug_match.group(1).strip(" .,!?\"'")
+                    if hero_response.rstrip().endswith("?") and any(w in hero_response.lower() for w in ("nickname", "label", "call that")):
+                        trimmed_q = re.sub(r"[^.!?]*\?\s*$", "", hero_response).strip()
+                        if trimmed_q:
+                            hero_response = trimmed_q
+                            next_missing = self._missing_fields()
+                            if next_missing:
+                                asking_about = next_missing[0]
+            elif (
                 prior_target
                 and prior_target in ("pride_2026", "pride_2027", "movie_scene", "grounding_story")
                 and self._is_field_missing(prior_target)
@@ -1195,6 +1228,10 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                 and "?" not in user_msg_clean
                 and not any(m in msg_l_norm for m in natural_pass_markers)
                 and not any(ev in msg_l_norm for ev in ("nothing", "not sure", "dont know", "don't know", "exhausting", "hard year"))
+                and (
+                    prior_target != "pride_2027"
+                    or bool(re.search(r"\b(2027|next year|want|hope|wish|dream|goal|build|launch|become|peace|grow|move|start|focus|feel|life|work|career|role|being)\b", msg_l_norm))
+                )
             ):
                 # LLM acknowledged a real answer without emitting CAPTURED_FIELD;
                 # persist it and replace any redundant re-ask of prior_target.
