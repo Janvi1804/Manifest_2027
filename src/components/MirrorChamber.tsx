@@ -1226,11 +1226,12 @@ export default function MirrorChamber() {
     // so distant chatter/room hum doesn't get mistaken for the user speaking.
     // Seeded a little above true silence so a near-silent room doesn't make
     // the floor (and therefore the speech threshold) collapse to ~0.
-    let ambientRms = 0.010;
+    let ambientRms = 0.015;
     let ambientSampleCount = 0;
-    const MIN_SPEECH_RMS = 0.016;
-    const AMBIENT_MULTIPLIER = 2.0;
-    const SPEECH_SUSTAIN_MS = 100;
+    const MIN_SPEECH_RMS = 0.024;
+    const AMBIENT_MULTIPLIER = 2.2;
+    const SPEECH_SUSTAIN_MS = 150;
+    const vadCalibrateUntil = Date.now() + 300;
 
     const monitorVolume = () => {
       if (
@@ -1257,6 +1258,14 @@ export default function MirrorChamber() {
         ambientRms * AMBIENT_MULTIPLIER
       );
 
+      // During the first 300ms, only measure room noise floor (pre-roll chunks still capture speech).
+      if (Date.now() < vadCalibrateUntil) {
+        ambientSampleCount += 1;
+        ambientRms += (rms - ambientRms) / Math.min(ambientSampleCount, 20);
+        vadRafIdRef.current = requestAnimationFrame(monitorVolume);
+        return;
+      }
+
       if (rms > speechThreshold) {
         if (!speechCandidateStart) speechCandidateStart = Date.now();
         if (
@@ -1268,6 +1277,15 @@ export default function MirrorChamber() {
           clearIdleCheckinTimer();
           utteranceStartTimeRef.current = Date.now();
           updateStatus("Hearing your voice (Whisper HD)...", "cyan");
+        }
+        // Cap a single utterance at 18s so continuous room noise never locks the mic forever.
+        if (
+          vadHasSpeechRef.current &&
+          Date.now() - utteranceStartTimeRef.current >= 18000 &&
+          mediaRecorderRef.current?.state === "recording"
+        ) {
+          mediaRecorderRef.current.stop();
+          return;
         }
         if (vadSilenceTimerRef.current) {
           clearTimeout(vadSilenceTimerRef.current);
