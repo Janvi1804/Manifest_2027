@@ -752,8 +752,8 @@ async def generate_tts(
         return JSONResponse({"error": "Empty text"}, status_code=400)
     
     voice_name = voice or DEFAULT_VOICE
-    rate_val = rate or "+0%"
-    pitch_val = pitch or "+0Hz"
+    rate_val = rate if (rate and rate != "+0%") else "+12%"
+    pitch_val = pitch if (pitch and pitch != "+0Hz") else "+3Hz"
     provider_tag = "kokoro" if KOKORO_API_URL else ("groq-orpheus" if GROQ_API_KEY else "edge")
     
     cache_key = f"{provider_tag}_{voice_name}_{rate_val}_{pitch_val}_{text.strip()}"

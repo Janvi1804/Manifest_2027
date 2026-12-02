@@ -491,7 +491,6 @@ export default function MirrorChamber() {
       setSessionId(nextId);
     }
     preloadStage1Greeting();
-    preloadFillers();
     fetch("/api/stt/status")
       .then((r) => r.json())
       .then((d) => {
@@ -516,7 +515,7 @@ export default function MirrorChamber() {
       }
       fillerBlobUrlsRef.current = [];
     };
-  }, [preloadFillers, preloadStage1Greeting, stopAudio, stopWhisperStream]);
+  }, [preloadStage1Greeting, stopAudio, stopWhisperStream]);
 
   // Forward declarations via refs so mutual recursion between STT, playSpeech, sendTurn stays clean
   const initSpeechRecognitionRef = useRef<() => void>(() => {});
@@ -884,7 +883,7 @@ export default function MirrorChamber() {
           sampleRate: 16000,
           echoCancellation: true,
           noiseSuppression: true,
-          autoGainControl: true,
+          autoGainControl: false,
         },
       });
       mediaStreamRef.current = stream;
@@ -1532,7 +1531,7 @@ export default function MirrorChamber() {
                 }
               }
             },
-            whisperEnabledRef.current ? 600 : 200
+            whisperEnabledRef.current ? 850 : 200
           );
         } else {
           setCoreState("core-idle");
@@ -1839,7 +1838,6 @@ export default function MirrorChamber() {
     }
     isGreetingPreloadingRef.current = false;
     preloadStage1Greeting();
-    preloadFillers();
   };
 
   const handleSkip = () => {
