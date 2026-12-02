@@ -986,7 +986,7 @@ export default function MirrorChamber() {
     rec.continuous = true;
     rec.interimResults = true;
     rec.maxAlternatives = 3;
-    rec.lang = "en-US";
+    rec.lang = "en-IN";
 
     rec.onstart = () => {
       isRecognitionStartingRef.current = false;
@@ -1267,12 +1267,12 @@ export default function MirrorChamber() {
     // so distant chatter/room hum doesn't get mistaken for the user speaking.
     // Seeded a little above true silence so a near-silent room doesn't make
     // the floor (and therefore the speech threshold) collapse to ~0.
-    let ambientRms = 0.015;
+    let ambientRms = 0.01;
     let ambientSampleCount = 0;
-    const MIN_SPEECH_RMS = 0.024;
-    const AMBIENT_MULTIPLIER = 2.2;
-    const SPEECH_SUSTAIN_MS = 150;
-    const vadCalibrateUntil = Date.now() + 300;
+    const MIN_SPEECH_RMS = 0.014;
+    const AMBIENT_MULTIPLIER = 1.75;
+    const SPEECH_SUSTAIN_MS = 90;
+    const vadCalibrateUntil = Date.now() + 120;
 
     const monitorVolume = () => {
       if (
@@ -1299,10 +1299,10 @@ export default function MirrorChamber() {
         ambientRms * AMBIENT_MULTIPLIER
       );
 
-      // During the first 300ms, only measure room noise floor (pre-roll chunks still capture speech).
+      // During the brief 120ms settle window, cap calibration sample so immediate speech never raises the noise floor.
       if (Date.now() < vadCalibrateUntil) {
         ambientSampleCount += 1;
-        ambientRms += (rms - ambientRms) / Math.min(ambientSampleCount, 20);
+        ambientRms += (Math.min(rms, 0.025) - ambientRms) / Math.min(ambientSampleCount, 20);
         vadRafIdRef.current = requestAnimationFrame(monitorVolume);
         return;
       }
@@ -1593,7 +1593,7 @@ export default function MirrorChamber() {
                 }
               }
             },
-            whisperEnabledRef.current ? 450 : 200
+            whisperEnabledRef.current ? 180 : 150
           );
         } else {
           setCoreState("core-idle");

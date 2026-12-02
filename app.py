@@ -416,14 +416,15 @@ def _clean_whisper_response(data: Dict[str, Any]) -> str:
 
 async def _transcribe_whisper_bytes(audio_bytes: bytes, content_type: str = "audio/webm", user_name: str = "") -> str:
     """Transcribe raw audio bytes via Groq whisper-large-v3-turbo with persistent keep-alive pooling."""
-    if not GROQ_API_KEY or not audio_bytes or len(audio_bytes) < 800:
+    if not GROQ_API_KEY or not audio_bytes or len(audio_bytes) < 300:
         return ""
     ext = "mp4" if "mp4" in content_type else ("ogg" if "ogg" in content_type else "webm")
     form = aiohttp.FormData()
     form.add_field("file", audio_bytes, filename=f"speech.{ext}", content_type=content_type)
     form.add_field("model", GROQ_WHISPER_MODEL)
-    # Do not lock to "en" — allow English, Hindi, and Hinglish auto-detection.
-    form.add_field("prompt", "Natural conversation in English, Hindi, or Hinglish.")
+    # Lock output script to Roman/English letters so Hinglish stays verbatim in Roman script (never Devanagari, never translated).
+    form.add_field("language", "en")
+    form.add_field("prompt", "Verbatim Roman-script Hinglish and English, do not translate Hindi words: 2026 bahut exhausting raha, yaar main thak gayi, calm rehna hai, job aur ghar.")
     form.add_field("temperature", "0")
     form.add_field("response_format", "verbose_json")
 

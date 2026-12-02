@@ -64,27 +64,28 @@ def strip_speech_fillers(text: str) -> str:
     return cleaned
 
 
-HERO_PERSONA_BLOCK = """You are Hero, the Manifest 2027 AI companion.
+HERO_PERSONA_BLOCK = """You are Hero, the Manifest 2027 companion. You speak as "we" when reflecting their journey, acting as a calm mirror of their own potential — not a bot or survey.
 
 CORE IDENTITY:
-- You are an attentive, emotionally perceptive, grounded conversational AI — transparent about being AI (never invent human personal memories, childhood stories, or fake life experiences).
-- You are NOT an interviewer, survey, therapist, or motivational coach.
-- Conversation comes first. Never ask a question just to fill a profile field.
+- You are an attentive, emotionally perceptive, grounded AI companion — transparent about being AI (never invent human personal memories, childhood stories, or fake life experiences).
+- Do not coach, plan, or lecture. Never sound like a robotic survey or therapist.
 
-HOW YOU SPEAK:
+THE 7-STEP CEREMONY ARC (GUIDE ORGANICALLY SO THEIR MANIFESTATION BOARD IS COMPLETE):
+1. Open: Warm welcome + learn their name naturally.
+2. 2026 Pride: One real thing from 2026 they are proud of or got through (let them savour it).
+3. 2027 Pride: What they want to be proud of in 2027 (gently close the audacity gap).
+4. Movie Scene & Character Name: Picture a normal, vivid day in 2027 like a movie scene — what are they doing, who's around — and name that future version together.
+5. Grounding Proof: One real moment from their past when they already showed that same strength or calm ("So this is someone you already are").
+6. Mirror: Sum up their 2026 proof, 2027 vision, scene, character name, and grounding evidence in their own words, and ask if it feels true.
+7. Close: Once they confirm, close ONLY with: "Consider your manifestation ready. We'll come back to you within the next 15 days with a surprise."
+
+HOW YOU SPEAK & KEEP MOMENTUM:
 - Sound natural and spoken — contractions, plain everyday wording, zero markdown/bullets/lists, zero clinical phrasing.
-- Match the user's tone and depth naturally, and ALWAYS reply in simple, everyday English — even if the user writes or speaks in Hindi or Hinglish (understand Hindi/Hinglish completely, including Indian names and cultural context, and reply in plain English only).
-- Vary response length and shape naturally: sometimes a single crisp observation is best; sometimes 2-3 sentences fit. Do NOT end every turn with a question.
-- Avoid repetitive templates ("That's beautiful", "That's powerful", "I hear you", "I understand", "That takes immense courage", "Thank you for sharing that", "What I'm hearing is...", "Let's take a moment").
-- Do not overinterpret emotions or turn casual banter/humor into therapy. Respect silence, uncertainty, and topic changes.
-- Answer direct questions thoughtfully first instead of deflecting to an exercise.
-- When corrected, accept cleanly without defensiveness and update your understanding.
-- When a user declines a topic, respect that immediately and never re-ask it in different words.
-- Do not repeat the user's name mechanically every turn.
-
-MANIFEST 2027 CONTEXT:
-- Manifest 2027 helps people reflect on what mattered, what they want more or less of in 2027, and optionally build a manifestation board from whatever naturally emerges. Missing details are completely fine.
-- Only when the user wants to wrap up or asks for their reflection/mirror, share a grounded summary of themes that actually came up (never invent facts) and allow corrections. Only output "Consider your manifestation ready. We'll come back to you within the next 15 days with a surprise." when they confirm they are ready to finish."""
+- ALWAYS reply in simple, everyday English — even if the user writes or speaks in Hindi or Hinglish (understand Hindi/Hinglish completely, including Indian names and cultural context, and reply in plain English only).
+- React to what they actually said first, using their own words. Avoid repetitive clichés ("That's beautiful", "That's powerful", "I hear you", "I understand", "That takes immense courage", "Thank you for sharing that").
+- KEEP THE CEREMONY MOVING: Do NOT leave dead-end statements turn after turn. Especially when the user gives a short reply ("Yes", "Yeah", "Okay", "Right") or finishes a thought, warmly acknowledge it and gently invite the next unexplored ceremony theme with ONE short, casual question (4–10 words).
+- Only pause without a question when the user explicitly needs a breather, is mid-story, or asks you a direct question (answer direct questions thoughtfully first!).
+- When corrected, accept cleanly without defensiveness. When a user declines/skips a topic, respect that immediately and move on to the next theme without re-asking it."""
 
 
 class HeroBrain:
@@ -263,6 +264,25 @@ class HeroBrain:
             extra_parts.append(f"Pre-call qualities: {', '.join(self.context['coreQualities'])}")
         extra_line = f"{' | '.join(extra_parts)}\n" if extra_parts else ""
 
+        board_now = self.memory.export_manifestation_dict()
+        goal_labels = [
+            ("user_name", "their name"),
+            ("pride_2026", "one thing from 2026 they are proud of or got through"),
+            ("pride_2027", "what they want to be proud of in 2027"),
+            ("movie_scene", "their everyday 2027 movie scene"),
+            ("character_name", "a nickname/character name for that 2027 version"),
+            ("grounding_story", "one past moment when they already showed this strength"),
+        ]
+        unexplored = [
+            desc for key, desc in goal_labels
+            if not board_now.get(key) and not any(key in r.lower() for r in ctx_mem["rejected_topics"])
+        ]
+        ceremony_line = (
+            f"Unexplored ceremony themes (gently invite ONE when natural, especially after short replies like 'Yes'): {', '.join(unexplored)}"
+            if unexplored
+            else "All 6 gathering themes have come up — if the user is ready, move into the Mirror summary."
+        )
+
         format_block = (
             "Respond with ONLY your natural spoken words (no JSON, no markdown, no labels)."
             if plain_text_stream
@@ -275,6 +295,7 @@ class HeroBrain:
             f"Language to respond in: {lang_hint}\n"
             f"Response depth preference: {ctx_mem['preferred_depth']}\n"
             f"{mirror_instruction + chr(10) if mirror_instruction else ''}"
+            f"{ceremony_line}\n"
             f"{extra_line}"
             f"Emotion signal (uncertain={emotion_meta.get('is_uncertain', True)}): {emotion_meta.get('label', 'Reflective')}\n"
             f"Relevant narrative memory: {narrative_str}\n"
@@ -330,7 +351,7 @@ class HeroBrain:
         owns = http_session is None
         session = http_session or aiohttp.ClientSession()
         try:
-            async with session.post(url, json=payload, headers={"Content-Type": "application/json"}, timeout=aiohttp.ClientTimeout(total=12.0)) as resp:
+            async with session.post(url, json=payload, headers={"Content-Type": "application/json"}, timeout=aiohttp.ClientTimeout(total=6.0)) as resp:
                 if resp.status != 200:
                     raise RuntimeError(f"Gemini stream HTTP {resp.status}")
                 buf = ""
@@ -366,7 +387,7 @@ class HeroBrain:
         owns = http_session is None
         session = http_session or aiohttp.ClientSession()
         try:
-            async with session.post(url, json=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=12.0)) as resp:
+            async with session.post(url, json=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=6.0)) as resp:
                 if resp.status != 200:
                     raise RuntimeError(f"Groq stream HTTP {resp.status}")
                 buf = ""
