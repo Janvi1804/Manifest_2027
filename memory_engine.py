@@ -11,7 +11,7 @@ Layers:
 """
 import re
 from dataclasses import dataclass, asdict
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 
 HINGLISH_MARKERS = {
@@ -288,7 +288,7 @@ class LayeredMemory:
         query_kw = _keywords(latest_user_msg)
 
         # Score all active narrative items by relevance to current query + recency + explicitness
-        scored_narrative: List[tuple[float, InsightRecord]] = []
+        scored_narrative: List[Tuple[float, InsightRecord]] = []
         total_items = max(1, len(self.narrative_items))
         for idx, item in enumerate(self.narrative_items):
             if item.superseded:

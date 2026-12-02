@@ -16,7 +16,7 @@ import asyncio
 import tempfile
 import webbrowser
 from collections import deque, defaultdict
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Tuple
 
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
@@ -466,7 +466,7 @@ async def transcribe_whisper(request: Request, user_name: Optional[str] = ""):
         print(f"[Whisper STT Error] {e}")
         return JSONResponse({"success": False, "error": str(e)}, status_code=500)
 
-def _naturalize_prosody(rate_val: str, pitch_val: str) -> tuple[str, str]:
+def _naturalize_prosody(rate_val: str, pitch_val: str) -> Tuple[str, str]:
     """Keep Edge-TTS rate & pitch expressive so Hero's voice actually reflects the detected emotion.
     Bounds match the full range designed in emotion_engine.py's PROFILES (e.g. grief = -12%), since
     clamping tighter than that was silently flattening the emotional voice modulation to near-zero."""
@@ -524,7 +524,7 @@ def _get_or_restore_brain(
     session_id: Optional[str],
     context: Optional[Dict[str, Any]],
     current_stage: int,
-) -> tuple[str, HeroBrain]:
+) -> Tuple[str, HeroBrain]:
     import uuid
     sess_id = session_id
     if not sess_id or sess_id.strip() in ["", "default"]:
