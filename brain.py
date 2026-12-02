@@ -449,8 +449,8 @@ class HeroBrain:
         if not self.user_name:
             self.last_targeted_field = "user_name"
             return (
-                "Hey, welcome! Let's take a few easy minutes to dream a little about your 2027 — no pressure at all. "
-                "Before we start, what name should I call you?"
+                "Hey, I'm Hero! Think of this as a warm, cozy space to talk out loud about your 2027. "
+                "Before we jump in, what should I call you?"
             )
 
         mood = (self.context.get("current_mood") or "").strip().lower()

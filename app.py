@@ -752,6 +752,7 @@ async def generate_tts(
     pitch: Optional[str] = "+0Hz"
 ):
     """Synthesize speech via Groq Orpheus TTS (or KOKORO_API_URL) with Edge-TTS fallback."""
+    global _ORPHEUS_COOLDOWN_UNTIL
     if not text or not text.strip():
         return JSONResponse({"error": "Empty text"}, status_code=400)
     
