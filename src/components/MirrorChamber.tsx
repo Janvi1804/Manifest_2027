@@ -830,12 +830,12 @@ export default function MirrorChamber() {
       setCoreState("core-idle");
       updateStatus("Listening & transcribing...", "cyan");
 
+      const sttController = new AbortController();
+      const sttTimer = setTimeout(() => sttController.abort(), 8000);
       try {
         const sttUrl = contextRef.current.user_name
           ? `/api/stt?user_name=${encodeURIComponent(contextRef.current.user_name)}`
           : "/api/stt";
-        const sttController = new AbortController();
-        const sttTimer = setTimeout(() => sttController.abort(), 10000);
         const sttResp = await fetch(sttUrl, {
           method: "POST",
           headers: { "Content-Type": mimeType },
@@ -873,10 +873,8 @@ export default function MirrorChamber() {
         isTurnInFlightRef.current = false;
         await sendTurn(transcript, false, durationSec, false);
       } catch (err: unknown) {
+        clearTimeout(sttTimer);
         isTurnInFlightRef.current = false;
-        if (err instanceof Error && err.name === "AbortError") {
-          return;
-        }
         console.warn("Voice STT turn error:", err);
         if (
           isCallActiveRef.current &&
