@@ -1194,7 +1194,7 @@ export default function MirrorChamber() {
         (Date.now() - whisperRecordingStartRef.current) / 1000;
       // Too small/short a clip is almost always a noise blip rather than real
       // speech, even if the VAD briefly latched on — drop it and keep listening.
-      if (blob.size < 1200 || rawDurationSec < 0.22) {
+      if (blob.size < 1600 || rawDurationSec < 0.25) {
         if (
           isCallActiveRef.current &&
           !isHeroSpeakingRef.current &&
@@ -1223,11 +1223,11 @@ export default function MirrorChamber() {
     // so distant chatter/room hum doesn't get mistaken for the user speaking.
     // Seeded a little above true silence so a near-silent room doesn't make
     // the floor (and therefore the speech threshold) collapse to ~0.
-    let ambientRms = 0.012;
+    let ambientRms = 0.015;
     let ambientSampleCount = 0;
-    const MIN_SPEECH_RMS = 0.026;
-    const AMBIENT_MULTIPLIER = 2.2;
-    const SPEECH_SUSTAIN_MS = 180;
+    const MIN_SPEECH_RMS = 0.036;
+    const AMBIENT_MULTIPLIER = 2.4;
+    const SPEECH_SUSTAIN_MS = 220;
 
     const monitorVolume = () => {
       if (

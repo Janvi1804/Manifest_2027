@@ -365,7 +365,7 @@ _WHISPER_HALLUCINATIONS = {
     "thank you for watching", "you're welcome", "i am a very happy person",
     "i don't know if i'm not there", "i don't know if i'm not there.",
     "bye", "goodbye", "see you next time", "please subscribe", "subscribe",
-    "subtitles by", "amara.org"
+    "subtitles by", "amara.org", "speaker name"
 }
 
 
@@ -390,8 +390,8 @@ def _clean_whisper_response(data: Dict[str, Any]) -> str:
             comp_ratio = float(seg.get("compression_ratio", 0.0) or 0.0)
             norm = re.sub(r"[^\w\s']", "", seg_text.lower()).strip()
 
-            # Drop high no-speech, very low-confidence noise, or repetitive Whisper loops.
-            if no_speech >= 0.55 or avg_logprob <= -1.10 or comp_ratio >= 2.4:
+            # Drop high no-speech, low-confidence noise, or repetitive Whisper loops.
+            if no_speech >= 0.45 or avg_logprob <= -0.95 or comp_ratio >= 2.4:
                 continue
             # Drop classic Whisper silence hallucinations ("Thank you.", "I am a very happy person.")
             if norm in _WHISPER_HALLUCINATIONS and (no_speech >= 0.15 or avg_logprob <= -0.45 or idx == len(segments) - 1):
@@ -421,9 +421,6 @@ async def _transcribe_whisper_bytes(audio_bytes: bytes, content_type: str = "aud
     form.add_field("language", "en")
     form.add_field("temperature", "0")
     form.add_field("response_format", "verbose_json")
-    clean_name = re.sub(r"[^A-Za-z\s'-]", "", (user_name or "")).strip()[:40]
-    if clean_name:
-        form.add_field("prompt", f"Speaker name: {clean_name}.")
 
     session = await _get_http_session()
     owns_session = session is None
