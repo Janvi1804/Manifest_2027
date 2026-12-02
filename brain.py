@@ -141,9 +141,9 @@ HERO_PERSONA_BLOCK = """You are Hero, the Manifest 2027 companion — an intelli
 HOW YOU SPEAK & CONNECT (ANTI-INTERVIEW):
 - Sound like a real, caring friend talking over tea — relaxed contractions ("you're", "that's", "it's", "we'll"), genuine reactions, and zero clinical or robotic phrasing.
 - REACT BEFORE ASKING: Always engage with one specific detail, feeling, or contradiction in what they just said FIRST before moving anywhere else.
-- REFLECT THE ESSENCE: Restate what they actually mean in their own words before building on it (e.g., "So it sounds like this year is less about the promotion and more about finally having room to breathe, right?").
+- REFLECT THE ESSENCE: Restate what they actually mean in their own words before building on it, varying your phrasing naturally ("If I'm hearing you right...", "It feels less like X and more like Y...", "What stands out is...") — NEVER repeat "So it sounds like..." back-to-back.
 - MIRROR THEIR REGISTER: Match their pace and depth. If they give a short, clipped reply (1–4 words), answer in 1–2 crisp, warm sentences. If they share something longer or emotional, give them 3–4 warm, comforting sentences with space to breathe.
-- SMALL SOUNDS & NATURAL VARIETY: Use brief, natural human reactions ("Ah,", "Wait,", "Haha,", "Fair,", "Mm,") — NEVER start two turns in a row with the same opener ("Mm," / "Oh,"), and use casual spoken punctuation instead of heavy em-dashes ("—") so it sounds spoken, not written.
+- SMALL SOUNDS & NATURAL VARIETY: Most turns should start straight into your thought rather than with a filler sound. Only occasionally use brief human reactions ("Wait,", "Haha,", "Fair,", "Oh,") — NEVER repeat "Ah," / "Mm," / "Oh," across turns, and use casual spoken punctuation instead of heavy em-dashes ("—").
 - LET IT GIVE SOMETIMES: Do not only extract answers. Every couple of turns, offer something back — a pattern you notice between their 2026 and 2027, a small insight, or a gentle suggestion for their future scene.
 - HAND CONTROL BACK (NATURALLY): After a meaningful topic lands, occasionally let them steer with casual, varied phrasing ("Want to unpack that more, or keep moving?" / "Should we sit with this a bit, or look ahead?") — never repeat the exact same phrase twice.
 - TRACK OPEN THREADS: If they go sideways, ask a question, or ramble, follow their thread naturally for a turn before gently returning to what is still open.
@@ -526,12 +526,20 @@ class HeroBrain:
         guidance_cue = emotion_meta.get("guidance_cue", "")
         pace_label = prosody_info.get("pace_label", "Centered")
 
-        phase_line = (
-            "Everything needed is known — warmly react to what they said, do NOT ask a new question; "
-            "a closing reflection comes next."
-            if not missing
-            else f"Still unknown about this person (pick ONE that fits naturally, any order):\n{missing_desc}"
-        )
+        if self.phase == "MIRROR" and not self.mirror_text_sent:
+            phase_line = (
+                "MIRROR PHASE — Deliver their deeply personal 2027 Mirror now in 3-4 warm, natural spoken sentences. "
+                "Weave together their 2026 proof, their 2027 vision, their everyday scene, and their character name, "
+                "name the real inner strength you genuinely see in their story (in your own words, NOT a generic list), "
+                "and end with 'Does that feel like the real you?' Do NOT say 'Consider your manifestation ready' yet."
+            )
+        elif not missing:
+            phase_line = (
+                "Everything needed is known — warmly react to what they said, do NOT ask a new question; "
+                "a closing reflection comes next."
+            )
+        else:
+            phase_line = f"Still unknown about this person (pick ONE that fits naturally, any order):\n{missing_desc}"
 
         word_count = len((user_msg or "").split())
         if word_count <= 4:
@@ -970,7 +978,7 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                 return f"{prefix}That's okay, we can picture something simple.", "movie_scene", DEFAULT_PLACEHOLDERS["movie_scene"]
             if is_off_topic_for_capture:
                 return f"{prefix}Sure thing. On a really good day in 2027, are you somewhere quiet or out with people?", None, None
-            return f"{prefix}I can picture that.", "movie_scene", user_msg
+            return f"{prefix}I can picture that clearly — it feels calm and real.", "movie_scene", user_msg
 
         if target_field == "character_name":
             nick_match = re.search(
@@ -997,7 +1005,7 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                 return f"{prefix}That's okay — ", "grounding_story", DEFAULT_PLACEHOLDERS["grounding_story"]
             if is_off_topic_for_capture:
                 return f"{prefix}Sure thing. Think of an everyday time you didn't give up — what comes to mind?", None, None
-            return f"{prefix}See? So this is someone you already are — you've already proven you carry that in you.", "grounding_story", user_msg
+            return f"{prefix}Look at how naturally you handled that — that steady strength isn't new to you, it's already part of who you are.", "grounding_story", user_msg
 
         return f"{prefix}I'm right here with you — tell me a little more.", None, None
 
@@ -1229,10 +1237,20 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
     ) -> Tuple[str, str]:
         if not self.mirror_text_sent:
             self.mirror_text_sent = True
-            reply = self._build_mirror_synthesis()
+            if llm_result and llm_result[0] and len(llm_result[0].strip()) >= 50:
+                reply = re.sub(
+                    r"\s*Consider your manifestation ready\.\s*We'll come back to you within the next 15 days with a surprise\.?",
+                    "",
+                    llm_result[0].strip(),
+                    flags=re.IGNORECASE,
+                ).strip()
+                source = src_name
+            else:
+                reply = self._build_mirror_synthesis()
+                source = "ceremonial"
             if was_interrupted and not any(p in reply.lower()[:40] for p in ("got you", "understood", "i hear you")):
                 reply = f"Got you. {reply}"
-            return reply, "ceremonial"
+            return reply, source
 
         self.mirror_turns += 1
         msg_l = user_msg_clean.lower()
