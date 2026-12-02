@@ -28,6 +28,7 @@ import edge_tts
 import aiohttp
 
 from brain import HeroBrain
+from memory_engine import detect_language_style
 from config import (
     DEFAULT_VOICE, HINDI_VOICE, FEMALE_VOICE, CEREMONIAL_CLOSE_STATEMENT,
     USE_VPS_CLAUDE, GROQ_API_KEY, GROQ_WHISPER_MODEL, MIRO_ACCESS_TOKEN,
@@ -152,7 +153,7 @@ async def add_security_headers(request: Request, call_next):
 # to serve requests.
 RATE_LIMIT_WINDOW_SEC = 60
 RATE_LIMIT_MAX_REQUESTS = 20
-RATE_LIMITED_PATHS = ("/api/chat", "/api/voice-turn", "/api/tts")
+RATE_LIMITED_PATHS = ("/api/chat", "/api/chat-stream", "/api/voice-turn", "/api/tts")
 _rate_limit_hits: Dict[str, deque] = defaultdict(deque)
 
 UPSTASH_REDIS_REST_URL = (os.environ.get("UPSTASH_REDIS_REST_URL") or "").rstrip("/")
@@ -250,6 +251,8 @@ async def _get_http_session() -> Optional[aiohttp.ClientSession]:
 class ChatRequest(BaseModel):
     user_message: str = ""
     was_interrupted: bool = False
+    interrupted_heard_text: Optional[str] = ""
+    turn_id: Optional[str] = None
     current_stage: int = 1
     voice: Optional[str] = DEFAULT_VOICE
     context: Optional[Dict[str, Any]] = None
@@ -279,6 +282,7 @@ async def create_miro_board(req: MiroCreateRequest):
 
     merged_board: Dict[str, Any] = dict(req.board_data or {})
     if req.session_id and req.session_id in SESSION_STORE:
+        await SESSION_STORE[req.session_id].flush_pending_extractions()
         session_board = SESSION_STORE[req.session_id].manifestation_data or {}
         for k, v in session_board.items():
             if v and not merged_board.get(k):
@@ -418,7 +422,8 @@ async def _transcribe_whisper_bytes(audio_bytes: bytes, content_type: str = "aud
     form = aiohttp.FormData()
     form.add_field("file", audio_bytes, filename=f"speech.{ext}", content_type=content_type)
     form.add_field("model", GROQ_WHISPER_MODEL)
-    form.add_field("language", "en")
+    # Do not lock to "en" — allow English, Hindi, and Hinglish auto-detection.
+    form.add_field("prompt", "Natural conversation in English, Hindi, or Hinglish.")
     form.add_field("temperature", "0")
     form.add_field("response_format", "verbose_json")
 
@@ -515,6 +520,47 @@ async def synthesize_tts_bytes(text: str, voice_name: str, rate_val: str, pitch_
         except Exception:
             return None
 
+def _get_or_restore_brain(
+    session_id: Optional[str],
+    context: Optional[Dict[str, Any]],
+    current_stage: int,
+) -> tuple[str, HeroBrain]:
+    import uuid
+    sess_id = session_id
+    if not sess_id or sess_id.strip() in ["", "default"]:
+        sess_id = f"sess_{uuid.uuid4().hex[:12]}"
+
+    if sess_id not in SESSION_STORE:
+        brain = HeroBrain(context=context or {})
+        if context and isinstance(context.get("manifestation_board"), dict):
+            for k, v in context["manifestation_board"].items():
+                if k in brain.memory.manifestation and v:
+                    brain.memory.set_manifestation_insight(
+                        k, str(v), turn_idx=0, snippet="session restore", explicit=True, confidence=0.9
+                    )
+            brain._sync_user_name_from_memory()
+        if context and isinstance(context.get("skipped_fields"), list):
+            brain.skipped_fields.update(str(f) for f in context["skipped_fields"] if f)
+            for f in context["skipped_fields"]:
+                if f:
+                    brain.memory.reject_topic(str(f))
+        if context and isinstance(context.get("recent_history"), list):
+            for t in context["recent_history"][-12:]:
+                if isinstance(t, dict) and t.get("text"):
+                    spk = str(t.get("speaker", "user"))
+                    txt = str(t.get("text", ""))
+                    brain.history.append({"speaker": spk, "text": txt})
+                    brain.memory.record_turn(spk, txt)
+        SESSION_STORE[sess_id] = brain
+    else:
+        brain = SESSION_STORE[sess_id]
+        if context:
+            brain.context.update(context)
+
+    brain.current_stage = current_stage
+    return sess_id, brain
+
+
 async def _execute_chat_turn(
     user_message: str,
     was_interrupted: bool,
@@ -524,40 +570,12 @@ async def _execute_chat_turn(
     audio_duration_sec: float,
     session_id: Optional[str],
     extra_fields: Optional[Dict[str, Any]] = None,
+    interrupted_heard_text: str = "",
 ) -> JSONResponse:
-    """Shared turn execution + inline TTS + metrics logging for /api/chat and /api/voice-turn."""
+    """Shared turn execution + metrics logging for /api/chat and /api/voice-turn."""
     t0 = time.perf_counter()
-    import uuid
-    sess_id = session_id
-    if not sess_id or sess_id.strip() in ["", "default"]:
-        sess_id = f"sess_{uuid.uuid4().hex[:12]}"
-
+    sess_id, brain = _get_or_restore_brain(session_id, context, current_stage)
     safe_user_message = (user_message or "")[:2000]
-
-    if sess_id not in SESSION_STORE:
-        brain = HeroBrain(context=context or {})
-        # Stateless fallback restore (e.g. serverless cold-start) if client passes backup state
-        if context and isinstance(context.get("manifestation_board"), dict):
-            for k, v in context["manifestation_board"].items():
-                if k in brain.manifestation_data and v:
-                    brain.manifestation_data[k] = v
-            if brain.manifestation_data.get("user_name") and not brain.user_name:
-                brain.user_name = str(brain.manifestation_data["user_name"]).strip()
-        if context and isinstance(context.get("skipped_fields"), list):
-            brain.skipped_fields.update(str(f) for f in context["skipped_fields"] if f)
-        if context and isinstance(context.get("recent_history"), list):
-            brain.history = [
-                {"speaker": str(t.get("speaker", "user")), "text": str(t.get("text", ""))}
-                for t in context["recent_history"][-8:]
-                if isinstance(t, dict) and t.get("text")
-            ]
-        SESSION_STORE[sess_id] = brain
-    else:
-        brain = SESSION_STORE[sess_id]
-        if context:
-            brain.context.update(context)
-
-    brain.current_stage = current_stage
 
     t_llm = time.perf_counter()
     http_session = await _get_http_session()
@@ -566,6 +584,7 @@ async def _execute_chat_turn(
         was_interrupted=was_interrupted,
         audio_duration_sec=audio_duration_sec or 0.0,
         http_session=http_session,
+        interrupted_heard_text=interrupted_heard_text,
     )
     llm_ms = round((time.perf_counter() - t_llm) * 1000, 1)
 
@@ -616,7 +635,7 @@ async def _execute_chat_turn(
 
 @app.post("/api/chat")
 async def process_chat_turn(req: ChatRequest):
-    """Process text conversation turn with full isolated per-user session memory and inline TTS."""
+    """Process text conversation turn with full isolated per-user session memory."""
     return await _execute_chat_turn(
         user_message=req.user_message,
         was_interrupted=req.was_interrupted,
@@ -625,6 +644,73 @@ async def process_chat_turn(req: ChatRequest):
         context=req.context,
         audio_duration_sec=req.audio_duration_sec or 0.0,
         session_id=req.session_id,
+        interrupted_heard_text=req.interrupted_heard_text or "",
+    )
+
+
+@app.post("/api/chat-stream")
+async def process_chat_turn_stream(req: ChatRequest, request: Request):
+    """Stream LLM speech segments via SSE as tokens arrive so TTS starts on the first sentence."""
+    import uuid
+    sess_id, brain = _get_or_restore_brain(req.session_id, req.context, req.current_stage)
+    turn_id = req.turn_id or f"turn_{uuid.uuid4().hex[:10]}"
+    safe_user_message = (req.user_message or "")[:2000]
+    http_session = await _get_http_session()
+
+    async def event_generator():
+        t0 = time.perf_counter()
+        try:
+            async for ev in brain.stream_turn_async(
+                user_message=safe_user_message,
+                was_interrupted=req.was_interrupted,
+                audio_duration_sec=req.audio_duration_sec or 0.0,
+                http_session=http_session,
+                interrupted_heard_text=req.interrupted_heard_text or "",
+            ):
+                if ev.get("event") == "segment":
+                    yield f"data: {json.dumps({'event': 'segment', 'turn_id': turn_id, 'session_id': sess_id, 'index': ev['index'], 'text': ev['text'], 'ttft_ms': ev.get('ttft_ms')})}\n\n"
+                elif ev.get("event") == "done":
+                    tr = ev["payload"]
+                    latency_ms = round((time.perf_counter() - t0) * 1000, 1)
+                    APP_METRICS["total_turns"] += 1
+                    APP_METRICS["total_latency_ms"] += latency_ms
+                    src = tr.get("source", "fallback")
+                    APP_METRICS["source_counts"][src] = APP_METRICS["source_counts"].get(src, 0) + 1
+                    done_payload = {
+                        "event": "done",
+                        "turn_id": turn_id,
+                        "success": True,
+                        "session_id": sess_id,
+                        "source": src,
+                        "hero_response": tr["hero_response"],
+                        "audio_base64": None,
+                        "current_stage": tr["current_stage"],
+                        "stage_name": tr["stage_name"],
+                        "is_finished": tr["is_finished"],
+                        "was_interrupted": tr["was_interrupted"],
+                        "user_name": tr.get("manifestation_board", {}).get("user_name") or brain.user_name,
+                        "emotion": tr.get("emotion", {}),
+                        "prosody": tr.get("prosody", {}),
+                        "trajectory": tr.get("trajectory", []),
+                        "manifestation_board": tr.get("manifestation_board", {}),
+                        "skipped_fields": tr.get("skipped_fields", []),
+                        "ttft_ms": ev.get("ttft_ms"),
+                        "latency_ms": latency_ms,
+                    }
+                    yield f"data: {json.dumps(done_payload)}\n\n"
+        except asyncio.CancelledError:
+            pass
+        except Exception as e:
+            _report_error("chat_stream", e)
+            yield f"data: {json.dumps({'event': 'error', 'turn_id': turn_id, 'error': str(e)})}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+        },
     )
 
 
@@ -758,11 +844,18 @@ async def generate_tts(
         return JSONResponse({"error": "Empty text"}, status_code=400)
     
     voice_name = voice or DEFAULT_VOICE
-    # Map Ava to JennyNeural on Edge-TTS for a brighter, warmer, natural delivery.
-    edge_voice_name = "en-US-JennyNeural" if "ava" in voice_name.lower() else voice_name
+    has_devanagari = bool(re.search(r"[\u0900-\u097F]", text))
+    detected_lang = detect_language_style(text)
+    is_hindi_or_hinglish = has_devanagari or detected_lang in ("hi", "hinglish")
+    # Route Hindi & Roman-script Hinglish to Indian neural voices for natural pronunciation of Hindi words & Indian names.
+    if is_hindi_or_hinglish:
+        edge_voice_name = "hi-IN-SwaraNeural" if ("ava" in voice_name.lower() or "female" in voice_name.lower()) else "hi-IN-MadhurNeural"
+    else:
+        edge_voice_name = "en-US-JennyNeural" if "ava" in voice_name.lower() else voice_name
     rate_val = rate if (rate and rate != "+0%") else "+6%"
     pitch_val = pitch if (pitch and pitch != "+0Hz") else "+3Hz"
-    provider_tag = "kokoro" if KOKORO_API_URL else ("groq-orpheus" if (USE_GROQ_ORPHEUS and GROQ_API_KEY and time.time() >= _ORPHEUS_COOLDOWN_UNTIL) else "edge")
+    use_orpheus = (not is_hindi_or_hinglish) and (not KOKORO_API_URL) and USE_GROQ_ORPHEUS and GROQ_API_KEY and time.time() >= _ORPHEUS_COOLDOWN_UNTIL
+    provider_tag = "kokoro" if KOKORO_API_URL else ("groq-orpheus" if use_orpheus else "edge")
     
     cache_key = f"{provider_tag}_{edge_voice_name}_{rate_val}_{pitch_val}_{text.strip()}"
     if cache_key in TTS_CACHE:
@@ -780,7 +873,7 @@ async def generate_tts(
             }
         )
 
-    if not KOKORO_API_URL and USE_GROQ_ORPHEUS and GROQ_API_KEY and time.time() >= _ORPHEUS_COOLDOWN_UNTIL:
+    if use_orpheus:
         orpheus_voice = _map_to_groq_orpheus_voice(voice_name)
         session = await _get_http_session()
         owns_session = session is None

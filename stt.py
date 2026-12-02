@@ -41,22 +41,39 @@ class STTEngine:
         Emits on_speech_started callback as soon as voice activity begins.
         """
         try:
+            import audioop
             with sr.Microphone() as source:
-                # Trigger interrupt callback immediately if listening begins while agent is talking
-                if self._on_speech_started:
-                    # Let recognizer listen with phrase time limit
-                    pass
-
                 print("\n[STT] Listening (speak now)...")
-                audio = self.recognizer.listen(
-                    source,
-                    timeout=timeout,
-                    phrase_time_limit=STT_PHRASE_TIME_LIMIT
-                )
+                orig_stream = source.stream
+                onset_fired = False
+                threshold = self.recognizer.energy_threshold
 
-                # User started speaking, notify agent to cut TTS if still speaking
-                if self._on_speech_started:
-                    self._on_speech_started()
+                class _OnsetProxyStream:
+                    def read(self_proxy, size: int) -> bytes:
+                        nonlocal onset_fired
+                        buf = orig_stream.read(size)
+                        if not onset_fired and self._on_speech_started and buf:
+                            try:
+                                rms = audioop.rms(buf, source.SAMPLE_WIDTH)
+                                if rms > threshold:
+                                    onset_fired = True
+                                    self._on_speech_started()
+                            except Exception:
+                                pass
+                        return buf
+
+                    def __getattr__(self_proxy, name: str):
+                        return getattr(orig_stream, name)
+
+                source.stream = _OnsetProxyStream()
+                try:
+                    audio = self.recognizer.listen(
+                        source,
+                        timeout=timeout,
+                        phrase_time_limit=STT_PHRASE_TIME_LIMIT
+                    )
+                finally:
+                    source.stream = orig_stream
 
                 print("[STT] Transcribing voice...")
                 text = self.recognizer.recognize_google(audio)

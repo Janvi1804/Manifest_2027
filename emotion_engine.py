@@ -236,90 +236,107 @@ PROFILES = {
     }
 }
 
-# Emotion-Attuned Verbal Bridges for Conversational Agent
-EMOTION_BRIDGES = {
-    EMOTION_VULNERABLE: "Take a breath with us. That raw vulnerability is the truest courage. ",
-    EMOTION_GRIEF: "We honor that loss and the grief you carried. What you walked through carved the depth of who you are now. ",
-    EMOTION_OVERWHELMED: "Exhale slowly. Strip away the chaos and the noise for a moment. You are completely safe here. ",
-    EMOTION_FRUSTRATION: "We hear that fierce fire in your voice. That anger is just your power demanding to be honored. ",
-    EMOTION_IMPOSTOR: "We hear the self-doubt whispering, but look at what your own hands built. You are no stranger to this strength. ",
-    EMOTION_LONELINESS: "You don't have to carry the mountain alone in this room. We are standing right here as your mirror. ",
-    EMOTION_SKEPTICAL: "It's healthy to be guarded. You don't need blind belief; we only look at what your own life has proven. ",
-    EMOTION_CONFUSED: "When the horizon feels foggy, we don't look a mile ahead—just at the very next breath. ",
-    EMOTION_HOPEFUL: "Hold that tender hope close. Let yourself dare to want what your spirit has been whispering. ",
-    EMOTION_DETERMINED: "Look at that relentless grit in your spine. Nothing could break that diligence. ",
-    EMOTION_PROUD: "Let yourself truly savour that victory in your bones. That took real self-honouring. ",
-    EMOTION_AUDACIOUS: "Feel that bold electric sovereignty commanding the room. ",
-    EMOTION_EUPHORIC: "We celebrate that pure lightness, vitality, and joy with you. ",
-    EMOTION_GRATITUDE: "Let that gratitude ripple through every cell for a quiet breath. ",
-    EMOTION_GROUNDED: "Notice how tranquil and unhurried that morning peace feels. ",
-    EMOTION_NEUTRAL: ""
-}
+# Contextual disambiguation phrases that indicate uncertainty rather than bereavement
+_UNCERTAINTY_LOST_PHRASES = (
+    "feel lost", "feeling lost", "totally lost", "completely lost", "lost about",
+    "lost in", "lost track", "lost my way", "samajh nahi", "kya karu", "pata nahi",
+)
+
+# Humor/sarcasm markers to avoid over-interpreting casual banter as crisis
+_LIGHT_HUMOR_MARKERS = ("haha", "hehe", "lol", "jk", "just kidding", "mazak", "funny")
+
+# Kept for backward-compatible imports; intentionally minimal so fallback replies never sound like therapy templates
+EMOTION_BRIDGES = {cat: "" for cat in PROFILES}
+
 
 class EmotionEngine:
     def __init__(self):
         self.history_emotions: List[Dict[str, Any]] = []
 
-    def analyze(self, text: str, stage: int = 1) -> Dict[str, Any]:
+    def analyze(self, text: str, stage: int = 1, recent_context: Optional[List[str]] = None) -> Dict[str, Any]:
         """
-        Analyze user utterance across the 15-spectrum human psychological model.
+        Analyze user utterance with word-boundary matching, contextual disambiguation,
+        mixed-emotion support, and explicit uncertainty/confidence tracking.
         """
-        clean_text = text.lower().strip()
+        clean_text = (text or "").lower().strip()
         if not clean_text:
             profile = PROFILES[EMOTION_NEUTRAL]
             return {
                 "primary_emotion": EMOTION_NEUTRAL,
+                "secondary_emotion": None,
                 "label": "Open & Receptive",
                 "polarity": 0.0,
                 "intensity": "gentle",
+                "confidence": 0.0,
+                "is_uncertain": True,
+                "is_mixed": False,
                 "color": profile["color"],
                 "voice_rate": profile["voice_rate"],
                 "voice_pitch": profile["voice_pitch"],
                 "guidance_cue": profile["guidance_cue"],
-                "stage": stage
+                "stage": stage,
             }
 
         scores = {cat: 0.0 for cat in LEXICON}
 
         for cat, keywords in LEXICON.items():
             for kw in keywords:
-                if kw in clean_text:
-                    weight = 2.0 if len(kw.split()) > 1 else 1.0
-                    # Exact word boundary matching for small words
-                    if len(kw) <= 4:
-                        if re.search(r'\b' + re.escape(kw) + r'\b', clean_text):
-                            scores[cat] += weight
-                    else:
-                        scores[cat] += weight
+                if " " in kw:
+                    if kw in clean_text:
+                        scores[cat] += 2.0
+                else:
+                    if re.search(r"\b" + re.escape(kw) + r"\b", clean_text):
+                        scores[cat] += 1.0
 
-        primary = max(scores, key=scores.get)
-        primary_score = scores.get(primary, 0.0)
+        # Contextual disambiguation: "totally lost about 2027" is confusion, NOT grief/bereavement.
+        if any(p in clean_text for p in _UNCERTAINTY_LOST_PHRASES):
+            scores[EMOTION_CONFUSED] += 2.0
+            if scores[EMOTION_GRIEF] > 0 and not any(
+                g in clean_text for g in ("grief", "passed away", "mourning", "cried", "tears", "heartbreak", "breakup", "loss of")
+            ):
+                scores[EMOTION_GRIEF] = 0.0
+
+        # Humor/banter softener: avoid over-dramatizing lighthearted remarks.
+        if any(h in clean_text for h in _LIGHT_HUMOR_MARKERS):
+            scores[EMOTION_EUPHORIC] += 1.0
+
+        ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
+        primary, primary_score = ranked[0]
+        secondary, secondary_score = ranked[1] if len(ranked) > 1 else (None, 0.0)
 
         if primary_score == 0.0:
             primary = EMOTION_NEUTRAL
+            secondary = None
+
+        is_mixed = secondary_score > 0.0 and secondary != primary and secondary_score >= (primary_score * 0.6)
+        confidence = round(min(1.0, primary_score / 3.0), 2) if primary_score > 0 else 0.25
+        is_uncertain = primary_score < 1.5
 
         profile = PROFILES.get(primary, PROFILES[EMOTION_NEUTRAL])
 
-        # Intensity scoring
         if primary_score >= 3:
             intensity = "very_high"
         elif primary_score >= 2:
             intensity = "high"
-        elif primary_score == 1:
+        elif primary_score >= 1:
             intensity = "moderate"
         else:
             intensity = "subtle"
 
         result = {
             "primary_emotion": primary,
+            "secondary_emotion": secondary if is_mixed else None,
             "label": profile["label"],
             "polarity": profile["polarity"],
             "intensity": intensity,
+            "confidence": confidence,
+            "is_uncertain": is_uncertain,
+            "is_mixed": is_mixed,
             "color": profile["color"],
             "voice_rate": profile["voice_rate"],
             "voice_pitch": profile["voice_pitch"],
             "guidance_cue": profile["guidance_cue"],
-            "stage": stage
+            "stage": stage,
         }
 
         self.history_emotions.append(result)

@@ -1,92 +1,62 @@
 """
-Verification and Test Suite for Hero Voice Agent
-Tests:
-1. 15-Emotion Psychological Spectrum Awareness Engine
-2. Complete 7-Stage Ceremonial Dialogue with Dynamic Bridges
-3. Real-time Interruption (Barge-in) Handling
-4. Vague Answer Gentle Elicitation
+Hero V2 Verification & Behavioral Test Suite
+Replaces legacy stage/bridge workflow assertions with conversation-first checks.
 """
 from brain import HeroBrain
 from emotion_engine import EmotionEngine
+from prosody_engine import ProsodyEngine
 from config import CEREMONIAL_CLOSE_STATEMENT
 
-def test_15_emotion_engine():
-    print("=" * 65)
-    print("TEST: 15-SPECTRUM EMOTION & SENTIMENT AWARENESS")
-    print("=" * 65)
 
+def test_emotion_context_and_uncertainty():
     ee = EmotionEngine()
+    # Idiomatic "lost" about future is confusion, NOT grief/bereavement
+    res_lost = ee.analyze("Honestly I feel totally lost about 2027 right now.")
+    assert res_lost["primary_emotion"] == "confused_crossroads"
 
-    test_cases = [
-        ("I was so scared, trembling and vulnerable", "vulnerable_tender"),
-        ("I lost my father and cried for months, the grief hurts", "grief_loss_regret"),
-        ("I am burned out, exhausted and drowning in stress", "overwhelmed_burnout"),
-        ("I am furious and angry at the unfair betrayal", "frustration_anger"),
-        ("I feel like an impostor, a total fraud and not good enough", "impostor_shame"),
-        ("I am doing this all alone, nobody understands me", "loneliness_isolation"),
-        ("I am skeptical, is this manifestation thing even real", "skeptical_guarded"),
-        ("I am so confused and lost at a crossroads, no idea what to do", "confused_crossroads"),
-        ("I secretly hope and yearn for a better life", "hopeful_yearning"),
-        ("I pushed through with relentless grit and won't give up", "determined_grit"),
-        ("I worked hard and built our lab from scratch, so proud", "proud_accomplished"),
-        ("I want to build a massive global sovereign empire", "audacious_sovereign"),
-        ("I am so excited, thrilled and having so much joy", "euphoric_playful"),
-        ("I feel so grateful, blessed and deeply touched", "gratitude_reverence"),
-        ("Just unhurried tea in the morning, stillness and peace", "peaceful_grounded"),
-    ]
+    # Real bereavement is grief
+    res_grief = ee.analyze("I lost my father and cried for months, the grief hurts")
+    assert res_grief["primary_emotion"] == "grief_loss_regret"
 
-    for phrase, expected_cat in test_cases:
-        res = ee.analyze(phrase)
-        print(f"[{res['primary_emotion']:<20}] -> '{phrase[:40]}...' | Aura: {res['color']} | Rate: {res['voice_rate']}")
-        assert res["primary_emotion"] == expected_cat, f"Expected {expected_cat}, got {res['primary_emotion']}"
+    # Empty/neutral carries uncertainty flag
+    res_empty = ee.analyze("")
+    assert res_empty["is_uncertain"] is True
 
-    print("\n✅ PASS: All 15 nuanced emotional archetypes verified successfully!")
 
-def test_dialogue_with_emotion_bridges():
-    print("\n" + "=" * 65)
-    print("TEST: 7-STAGE CEREMONIAL FLOW WITH EMOTION BRIDGES")
-    print("=" * 65)
+def test_prosody_no_unsupported_assumptions():
+    pe = ProsodyEngine()
+    # Short answer must NOT be falsely flagged as high hesitation
+    short_res = pe.analyze_utterance("Yes.", audio_duration_sec=0.0)
+    assert short_res["disfluency_score"] == 0.0
+    assert short_res["audio_measured"] is False
+    assert short_res["wpm"] == 0.0
 
+    # Devanagari Hindi words are counted properly
+    hi_res = pe.analyze_utterance("मैं अभी थोड़ा सोच रहा हूँ", audio_duration_sec=2.0)
+    assert hi_res["word_count"] >= 4
+    assert hi_res["audio_measured"] is True
+
+
+def test_conversation_first_no_forced_interview():
     brain = HeroBrain({"user_name": "Janvi"})
-
-    # Stage 1 Open
+    # Turn 1: Opening
     r1 = brain.process_turn("")
-    print(f"[Stage 1] Hero: {r1['hero_response'][:70]}...")
+    assert "Janvi" in r1["hero_response"]
+    assert r1["is_finished"] is False
 
-    # Stage 2 with Grief/Loss
-    r2 = brain.process_turn("In 2026 I lost someone dear and had so much grief, but I kept going.")
-    print(f"\n[Stage 2 - Grief Detected] Hero: {r2['hero_response']}")
-    assert "grief" in r2["hero_response"].lower() or "walked through" in r2["hero_response"].lower()
+    # Turn 2: Uncertainty -> should NOT force a scripted "which area: work, health, peace?" interview
+    r2 = brain.process_turn("I don't know what I want next year.")
+    assert "which one feels closest" not in r2["hero_response"].lower()
+    assert r2["hero_response"].strip()
 
-    # Stage 3 with Audacious Sovereignty
-    r3 = brain.process_turn("In 2027 I want full creative sovereignty and global scale leadership.")
-    print(f"\n[Stage 3 - Audacity Detected] Hero: {r3['hero_response']}")
-    assert "sovereignty" in r3["hero_response"].lower() or "bold" in r3["hero_response"].lower()
+    # Turn 3: Rejection -> respected immediately
+    r3 = brain.process_turn("I don't want to talk about 2026.")
+    assert "2026" in " ".join(brain.memory.rejected_topics).lower()
+    assert r3["hero_response"].strip()
 
-    # Stage 4 Movie scene
-    r4 = brain.process_turn("The movie scene is quiet morning coffee in my sunlit studio.")
-    print(f"\n[Stage 4] Hero: {r4['hero_response']}")
-
-    # Stage 5 Grounding
-    r5 = brain.process_turn("I pushed through with grit when launching our project alone.")
-    print(f"\n[Stage 5] Hero: {r5['hero_response']}")
-
-    # Stage 6 Mirror
-    r6 = brain.process_turn("")
-    print(f"\n[Stage 6] Hero: {r6['hero_response']}")
-
-    # Stage 7 Close
-    r7 = brain.process_turn("Thank you Hero.")
-    print(f"\n[Stage 7] Hero: {r7['hero_response']}")
-    assert r7["hero_response"] == CEREMONIAL_CLOSE_STATEMENT
-    print("\n✅ PASS: 7-stage dialogue seamlessly adapts to human grief, audacity and grit!")
-
-def run_all_tests():
-    test_15_emotion_engine()
-    test_dialogue_with_emotion_bridges()
-    print("\n" + "=" * 65)
-    print("🎉 ALL 15 EMOTION AWARENESS TESTS PASSED WITH 100% ACCURACY!")
-    print("=" * 65)
-
-if __name__ == "__main__":
-    run_all_tests()
+    # Turn 4: Wrap up & confirm -> clean mirror + ceremonial close
+    r4 = brain.process_turn("Let's wrap up and create my board.")
+    assert r4["current_stage"] == 6
+    r5 = brain.process_turn("Yes, ready.")
+    assert r5["hero_response"] == CEREMONIAL_CLOSE_STATEMENT
+    assert r5["is_finished"] is True

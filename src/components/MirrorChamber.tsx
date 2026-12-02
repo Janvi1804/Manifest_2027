@@ -170,6 +170,22 @@ function splitIntoSpeechChunks(text: string): string[] {
   return [match[1].trim(), match[2].trim()];
 }
 
+function computeAdaptiveEndpointMs(partialText: string, spokenMs: number): number {
+  // Adaptive heuristic endpointing (not full acoustic/LLM semantic endpointing):
+  // extends thinking-pause tolerance on incomplete clauses/connectors and speeds up on sentence endings.
+  const t = (partialText || "").trim();
+  if (/(?:,|\.\.\.|\b(?:and|but|so|because|or|that|which|if|when|toh|aur|lekin|kyunki|matlab|ya|par|agar|jab|umm|uhh))$/i.test(t)) {
+    return 2400;
+  }
+  if (/\b(?:was thinking|soch raha|soch rahi|trying to|want to|karna hai|karne wala)\s*$/i.test(t)) {
+    return 2200;
+  }
+  if (/[.!?।]$/.test(t) && spokenMs >= 900) {
+    return 950;
+  }
+  return spokenMs < 1800 ? 1350 : 1750;
+}
+
 const FILLER_PHRASES = ["Hmm...", "Right...", "Mhm..."];
 
 export default function MirrorChamber() {
@@ -260,6 +276,9 @@ export default function MirrorChamber() {
   const idleCheckinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const idleCheckinSentRef = useRef(false);
   const speechPlaybackTokenRef = useRef(0);
+  const activeTtsControllersRef = useRef<Set<AbortController>>(new Set());
+  const currentSpeakingFullTextRef = useRef("");
+  const lastInterruptedHeardTextRef = useRef("");
   const fillerBlobUrlsRef = useRef<string[]>([]);
   const fillerAudioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -339,6 +358,26 @@ export default function MirrorChamber() {
 
   const stopAudio = useCallback(() => {
     speechPlaybackTokenRef.current += 1;
+    // Snapshot how much of Hero's response was actually played before interruption
+    if (isHeroSpeakingRef.current && currentSpeakingFullTextRef.current) {
+      const fullTxt = currentSpeakingFullTextRef.current;
+      const el = currentAudioRef.current;
+      let heardRatio = 0.25;
+      if (el && Number.isFinite(el.duration) && el.duration > 0) {
+        heardRatio = Math.max(0, Math.min(1, el.currentTime / el.duration));
+      }
+      const cutoffChars = Math.max(0, Math.floor(fullTxt.length * heardRatio));
+      lastInterruptedHeardTextRef.current = fullTxt.slice(0, cutoffChars).replace(/\s+\S*$/, "").trim();
+    }
+    currentSpeakingFullTextRef.current = "";
+    // Abort any pending/prefetching TTS requests immediately
+    activeTtsControllersRef.current.forEach((ctrl) => {
+      try {
+        ctrl.abort();
+      } catch {}
+    });
+    activeTtsControllersRef.current.clear();
+
     if (audioSafetyTimerRef.current) {
       clearTimeout(audioSafetyTimerRef.current);
       audioSafetyTimerRef.current = null;
@@ -687,7 +726,7 @@ export default function MirrorChamber() {
         const attemptTimer = setTimeout(() => {
           timedOut = true;
           attemptController.abort();
-        }, 14000);
+        }, 20000);
         try {
           const resp = await fetch("/api/chat", {
             method: "POST",
@@ -697,13 +736,14 @@ export default function MirrorChamber() {
               session_id: currentSessionIdRef.current,
               user_message: userMessage,
               was_interrupted: wasInterrupted,
+              interrupted_heard_text: wasInterrupted ? lastInterruptedHeardTextRef.current : "",
               current_stage: currentStageRef.current,
               voice: selectedVoiceRef.current,
               context: {
                 ...contextRef.current,
                 manifestation_board: boardDataRef.current,
                 skipped_fields: skippedFieldsRef.current,
-                recent_history: messagesRef.current.slice(-8).map((m) => ({
+                recent_history: messagesRef.current.slice(-12).map((m) => ({
                   speaker: m.speaker,
                   text: m.text,
                 })),
@@ -723,6 +763,7 @@ export default function MirrorChamber() {
             throw new Error(`HTTP ${resp.status}`);
           }
           const data: TurnApiResponse = await resp.json();
+          lastInterruptedHeardTextRef.current = "";
           lastFailedTurnRef.current = null;
           setTurnError(null);
           applyTurnResponse(data);
@@ -855,7 +896,7 @@ export default function MirrorChamber() {
         if (
           !transcript ||
           transcript.length < 2 ||
-          !/[a-zA-Z]/.test(transcript)
+          !/[a-zA-Z\u0900-\u097F]/.test(transcript)
         ) {
           isTurnInFlightRef.current = false;
           if (
@@ -989,7 +1030,7 @@ export default function MirrorChamber() {
         const textToSend = cleanSttTranscript(
           `${accumulatedTranscriptRef.current} ${lastInterimTranscriptRef.current}`
         );
-        if (textToSend.length > 0 && /[a-zA-Z]{2,}/.test(textToSend)) {
+        if (textToSend.length > 0 && /[a-zA-Z\u0900-\u097F]{2,}/.test(textToSend)) {
           const durationSec = Math.max(
             0.5,
             (Date.now() - utteranceStartTimeRef.current) / 1000
@@ -1000,7 +1041,7 @@ export default function MirrorChamber() {
           sendTurn(textToSend, false, durationSec);
           utteranceStartTimeRef.current = Date.now();
         }
-      }, 1600); // Give the user a real thinking-pause window before treating speech as finished.
+      }, computeAdaptiveEndpointMs(`${accumulatedTranscriptRef.current} ${lastInterimTranscriptRef.current}`, Date.now() - utteranceStartTimeRef.current));
     };
 
     rec.onresult = (event: SpeechRecognitionEventLike) => {
@@ -1053,7 +1094,7 @@ export default function MirrorChamber() {
           const textToSend = cleanSttTranscript(
             `${accumulatedTranscriptRef.current} ${lastInterimTranscriptRef.current}`
           );
-          if (textToSend.length > 0 && /[a-zA-Z]{2,}/.test(textToSend)) {
+          if (textToSend.length > 0 && /[a-zA-Z\u0900-\u097F]{2,}/.test(textToSend)) {
             const durationSec = Math.max(
               0.5,
               (Date.now() - utteranceStartTimeRef.current) / 1000
@@ -1064,7 +1105,7 @@ export default function MirrorChamber() {
             sendTurn(textToSend, false, durationSec);
             utteranceStartTimeRef.current = Date.now();
           }
-        }, 2000); // Longer pause tolerance so mid-thought silences don't get sent as a finished turn.
+        }, computeAdaptiveEndpointMs(currentText, Date.now() - utteranceStartTimeRef.current));
       }
     };
 
@@ -1561,6 +1602,7 @@ export default function MirrorChamber() {
       };
 
       try {
+        currentSpeakingFullTextRef.current = text;
         const chunks =
           directAudioUrl || audioBase64 ? [text] : splitIntoSpeechChunks(text);
 
@@ -1576,11 +1618,13 @@ export default function MirrorChamber() {
           chunks.length > 1
             ? (() => {
                 const c2Controller = new AbortController();
+                activeTtsControllersRef.current.add(c2Controller);
                 const c2Timer = setTimeout(() => c2Controller.abort(), 6000);
                 return fetch(buildTtsUrl(chunks[1]), { signal: c2Controller.signal })
                   .then(async (r) => {
                     clearTimeout(c2Timer);
-                    if (!r.ok) return null;
+                    activeTtsControllersRef.current.delete(c2Controller);
+                    if (!r.ok || speechPlaybackTokenRef.current !== myToken) return null;
                     const blob = await r.blob();
                     const objUrl = URL.createObjectURL(blob);
                     tempObjectUrls.push(objUrl);
@@ -1588,6 +1632,7 @@ export default function MirrorChamber() {
                   })
                   .catch(() => {
                     clearTimeout(c2Timer);
+                    activeTtsControllersRef.current.delete(c2Controller);
                     return null;
                   });
               })()
