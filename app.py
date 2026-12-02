@@ -702,9 +702,13 @@ def _map_to_groq_orpheus_voice(voice_name: str) -> str:
     return "troy"
 
 
+_ORPHEUS_COOLDOWN_UNTIL = 0.0
+
+
 async def _synthesize_groq_orpheus_wav(text: str, voice_name: str) -> Optional[bytes]:
     """Synthesize expressive WAV audio via Groq Orpheus TTS (canopylabs/orpheus-v1-english)."""
-    if not GROQ_API_KEY:
+    global _ORPHEUS_COOLDOWN_UNTIL
+    if not GROQ_API_KEY or time.time() < _ORPHEUS_COOLDOWN_UNTIL:
         return None
     orpheus_voice = _map_to_groq_orpheus_voice(voice_name)
     session = await _get_http_session()
@@ -752,11 +756,13 @@ async def generate_tts(
         return JSONResponse({"error": "Empty text"}, status_code=400)
     
     voice_name = voice or DEFAULT_VOICE
-    rate_val = rate if (rate and rate != "+0%") else "+12%"
-    pitch_val = pitch if (pitch and pitch != "+0Hz") else "+3Hz"
-    provider_tag = "kokoro" if KOKORO_API_URL else ("groq-orpheus" if GROQ_API_KEY else "edge")
+    # Map Ava to JennyNeural on Edge-TTS for a brighter, warmer, more energetic delivery.
+    edge_voice_name = "en-US-JennyNeural" if "ava" in voice_name.lower() else voice_name
+    rate_val = rate if (rate and rate != "+0%") else "+16%"
+    pitch_val = pitch if (pitch and pitch != "+0Hz") else "+5Hz"
+    provider_tag = "kokoro" if KOKORO_API_URL else ("groq-orpheus" if (GROQ_API_KEY and time.time() >= _ORPHEUS_COOLDOWN_UNTIL) else "edge")
     
-    cache_key = f"{provider_tag}_{voice_name}_{rate_val}_{pitch_val}_{text.strip()}"
+    cache_key = f"{provider_tag}_{edge_voice_name}_{rate_val}_{pitch_val}_{text.strip()}"
     if cache_key in TTS_CACHE:
         cached_bytes = TTS_CACHE[cache_key]
         cached_mime = "audio/wav" if cached_bytes[:4] == b"RIFF" else "audio/mpeg"
@@ -772,7 +778,7 @@ async def generate_tts(
             }
         )
 
-    if not KOKORO_API_URL and GROQ_API_KEY:
+    if not KOKORO_API_URL and GROQ_API_KEY and time.time() >= _ORPHEUS_COOLDOWN_UNTIL:
         orpheus_voice = _map_to_groq_orpheus_voice(voice_name)
         session = await _get_http_session()
         owns_session = session is None
@@ -791,7 +797,7 @@ async def generate_tts(
                     "voice": orpheus_voice,
                     "response_format": "wav",
                 },
-                timeout=aiohttp.ClientTimeout(total=45.0, connect=3.0, sock_read=15.0),
+                timeout=aiohttp.ClientTimeout(total=4.5, connect=2.0, sock_read=3.5),
             )
             if resp.status == 200:
                 async def _stream_orpheus_and_cache():
@@ -822,6 +828,8 @@ async def generate_tts(
             else:
                 err_txt = await resp.text()
                 print(f"[Groq Orpheus TTS HTTP {resp.status}] {err_txt[:150]}")
+                if resp.status in (400, 401, 403, 429):
+                    _ORPHEUS_COOLDOWN_UNTIL = time.time() + 120.0
                 resp.release()
                 if owns_session:
                     await session.close()
@@ -882,11 +890,11 @@ async def generate_tts(
 
         if not chunks:
             try:
-                is_multilingual = "Multilingual" in (voice_name or "")
+                is_multilingual = "Multilingual" in (edge_voice_name or "")
                 communicate = (
-                    edge_tts.Communicate(text, voice_name)
+                    edge_tts.Communicate(text, edge_voice_name)
                     if is_multilingual
-                    else edge_tts.Communicate(text, voice_name, rate=rate_val, pitch=pitch_val)
+                    else edge_tts.Communicate(text, edge_voice_name, rate=rate_val, pitch=pitch_val)
                 )
                 stream_iter = communicate.stream().__aiter__()
                 while True:
@@ -902,7 +910,7 @@ async def generate_tts(
                 print(f"[TTS Stream Error] {e}")
                 if not chunks:
                     try:
-                        fallback = edge_tts.Communicate(text, voice_name)
+                        fallback = edge_tts.Communicate(text, edge_voice_name)
                         fb_iter = fallback.stream().__aiter__()
                         while True:
                             try:

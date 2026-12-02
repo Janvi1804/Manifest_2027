@@ -32,7 +32,7 @@ const STAGE_FRIENDLY_LABELS: Record<string, string> = {
 };
 
 const STAGE1_GREETING =
-  "Hey, I'm Hero — a quiet space to talk out loud about your 2027. Before we jump in, what should I call you?";
+  "Hey, I'm Hero! Think of this as a warm, cozy space to talk out loud about your 2027. Before we jump in, what should I call you?";
 
 // Generic domain vocabulary only, used to help pick the best speech-recognition alternative.
 // Do NOT add a specific person's name here — it biases transcription of every other user's name.
@@ -883,7 +883,7 @@ export default function MirrorChamber() {
           sampleRate: 16000,
           echoCancellation: true,
           noiseSuppression: true,
-          autoGainControl: false,
+          autoGainControl: true,
         },
       });
       mediaStreamRef.current = stream;
@@ -1224,9 +1224,10 @@ export default function MirrorChamber() {
     // the floor (and therefore the speech threshold) collapse to ~0.
     let ambientRms = 0.015;
     let ambientSampleCount = 0;
-    const MIN_SPEECH_RMS = 0.036;
-    const AMBIENT_MULTIPLIER = 2.4;
-    const SPEECH_SUSTAIN_MS = 220;
+    const MIN_SPEECH_RMS = 0.030;
+    const AMBIENT_MULTIPLIER = 2.3;
+    const SPEECH_SUSTAIN_MS = 200;
+    const vadStartedAt = Date.now();
 
     const monitorVolume = () => {
       if (
@@ -1253,7 +1254,7 @@ export default function MirrorChamber() {
         ambientRms * AMBIENT_MULTIPLIER
       );
 
-      if (rms > speechThreshold) {
+      if (rms > speechThreshold && Date.now() - vadStartedAt > 250) {
         if (!speechCandidateStart) speechCandidateStart = Date.now();
         if (
           !vadHasSpeechRef.current &&
