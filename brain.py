@@ -1191,15 +1191,24 @@ TRANSITION_REASON: <GATHER|EXPLORE|PAUSE>"""
                 and self._is_field_missing(prior_target)
                 and not captured_field
                 and not getattr(self, "_last_extra_captures", {})
-                and asking_about
-                and asking_about != prior_target
-                and len(user_msg_clean) >= 18
+                and len(user_msg_clean.split()) >= 5
                 and "?" not in user_msg_clean
                 and not any(m in msg_l_norm for m in natural_pass_markers)
+                and not any(ev in msg_l_norm for ev in ("nothing", "not sure", "dont know", "don't know", "exhausting", "hard year"))
             ):
-                # LLM moved on after acknowledging a real answer without emitting CAPTURED_FIELD;
-                # persist it so Hero never loops backwards to re-ask the same topic.
+                # LLM acknowledged a real answer without emitting CAPTURED_FIELD;
+                # persist it and replace any redundant re-ask of prior_target.
                 self.manifestation_data[prior_target] = user_msg_clean[:180]
+                if asking_about == prior_target and hero_response.rstrip().endswith("?"):
+                    trimmed_q = re.sub(r"[^.!?]*\?\s*$", "", hero_response).strip()
+                    if trimmed_q:
+                        hero_response = trimmed_q
+                        next_missing = self._missing_fields()
+                        if next_missing:
+                            asking_about = next_missing[0]
+                            stay_q = self._next_question_for(asking_about)
+                            if stay_q:
+                                hero_response = self._safe_append_line(hero_response, stay_q)
         else:
             target = self._missing_fields()[0] if self._missing_fields() else None
             if target is None:
