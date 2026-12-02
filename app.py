@@ -696,7 +696,11 @@ def _rate_to_kokoro_speed(rate_val: str) -> float:
 def _map_to_groq_orpheus_voice(voice_name: str) -> str:
     """Map UI voice identifiers to Groq Orpheus TTS voices (troy, autumn, diana, hannah, austin, daniel)."""
     v = (voice_name or "").lower()
-    if any(k in v for k in ("ava", "neerja", "aria", "jenny", "female", "af_", "bf_")):
+    if "ava" in v or "aria" in v:
+        return "diana"
+    if "emma" in v or "neerja" in v:
+        return "hannah"
+    if any(k in v for k in ("jenny", "female", "af_", "bf_")):
         return "autumn"
     return "troy"
 

@@ -1573,6 +1573,7 @@ export default function MirrorChamber() {
             return;
           }
           audio.src = url;
+          audio.playbackRate = 1.07;
           audio.onplaying = () => {
             revealMessage();
             watchForBargeIn();
