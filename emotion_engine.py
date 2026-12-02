@@ -18,7 +18,7 @@ Covers 15 Deep Human Emotional States:
 15. PEACEFUL_GROUNDED       - Stillness, morning serenity, unhurried ease
 """
 import re
-from typing import Dict, Any, List
+from typing import Dict, Any, List, Optional
 
 # 15 Emotion Constants
 EMOTION_VULNERABLE = "vulnerable_tender"
