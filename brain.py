@@ -528,6 +528,10 @@ class HeroBrain:
             self.memory.reject_topic(clean)
             return
 
+        # Do not pollute board fields with wrap-up/confirmation utterances
+        if self._is_explicit_close_or_mirror(clean):
+            return
+
         # Look at Hero's immediately preceding turn for contextual insight extraction
         prev_hero = next((h["text"].lower() for h in reversed(self.history[:-1]) if h.get("speaker") == "hero"), "")
 
@@ -743,8 +747,18 @@ class HeroBrain:
 
     def _handle_mirror_or_close(self, user_msg_clean: str, llm_reply: Optional[str], src: str) -> Optional[Tuple[str, str]]:
         intent = self._is_explicit_close_or_mirror(user_msg_clean)
+        prev_hero = next((h["text"].lower() for h in reversed(self.history[:-1]) if h.get("speaker") == "hero"), "")
+        hero_already_mirrored = any(
+            p in prev_hero
+            for p in ("does that feel true", "does all of that feel true", "does this feel true", "does that feel accurate", "shall we bring all of this together")
+        )
         if intent == "mirror" and self.phase != "MIRROR":
             self.phase = "MIRROR"
+        if intent == "close" and hero_already_mirrored and not self.mirror_text_sent:
+            self.mirror_text_sent = True
+            self.phase = "DONE"
+            self.is_finished = True
+            return CEREMONIAL_CLOSE_STATEMENT, "ceremonial"
         if self.phase == "MIRROR":
             if not self.mirror_text_sent:
                 self.mirror_text_sent = True
