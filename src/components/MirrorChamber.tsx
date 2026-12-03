@@ -184,9 +184,9 @@ function computeAdaptiveEndpointMs(partialText: string, spokenMs: number): numbe
     return 2200;
   }
   if (/[.!?।]$/.test(t) && spokenMs >= 900) {
-    return 950;
+    return 1100;
   }
-  return spokenMs < 1800 ? 1350 : 1750;
+  return spokenMs < 1800 ? 1700 : 2100;
 }
 
 const FILLER_PHRASES = ["Hmm...", "Right...", "Mhm..."];
@@ -1499,7 +1499,7 @@ export default function MirrorChamber() {
       await sendVoiceTurn(blob, mimeType, durationSec);
     };
 
-    recorder.start(250);
+    recorder.start(120);
     setCoreState("core-listening");
     updateStatus("Hero is listening (Whisper HD)... (Speak freely)", "emerald");
     scheduleIdleCheckin();
@@ -1540,10 +1540,11 @@ export default function MirrorChamber() {
         sum += v * v;
       }
       const rms = Math.sqrt(sum / buf.length);
-      const speechThreshold = Math.max(
-        MIN_SPEECH_RMS,
-        ambientRms * AMBIENT_MULTIPLIER
-      );
+      // Hysteresis: higher threshold to enter speech, gentler threshold to stay in speech
+      // so quieter mid-sentence syllables aren't dropped as silence.
+      const speechThreshold = vadHasSpeechRef.current
+        ? Math.max(0.009, ambientRms * 1.35)
+        : Math.max(MIN_SPEECH_RMS, ambientRms * AMBIENT_MULTIPLIER);
 
       // During the brief 120ms settle window, cap calibration sample so immediate speech never raises the noise floor.
       if (Date.now() < vadCalibrateUntil) {
@@ -1591,7 +1592,7 @@ export default function MirrorChamber() {
         if (vadHasSpeechRef.current && !vadSilenceTimerRef.current) {
           const spokenMs = Date.now() - utteranceStartTimeRef.current;
           // Give natural breathing/thinking room so mid-sentence pauses aren't cut off.
-          const pauseMs = spokenMs < 1800 ? 1100 : 1650;
+          const pauseMs = spokenMs < 2000 ? 1600 : 2200;
           vadSilenceTimerRef.current = setTimeout(() => {
             vadSilenceTimerRef.current = null;
             if (

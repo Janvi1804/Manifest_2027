@@ -1513,9 +1513,12 @@ class HeroBrain:
                         self.model_metrics["ttft_ms_samples"].append(ttft_ms)
                     full_tokens.append(tok)
                     seg_buf += tok
-                    # Emit meaningful speech segment as soon as a sentence boundary arrives (>= 18 chars)
+                    # Emit segment 0 early at a clause/sentence boundary so TTS starts fast; keep full sentences after
                     m = re.search(r"^(.*?[.!?।])(?:\s+|$)", seg_buf, re.DOTALL)
-                    if m and len(m.group(1).strip()) >= 18:
+                    if not m and seg_idx == 0 and len(seg_buf) >= 32:
+                        m = re.search(r"^(.*?[,;—:])\s+", seg_buf, re.DOTALL)
+                    min_len = 14 if seg_idx == 0 else 18
+                    if m and len(m.group(1).strip()) >= min_len:
                         seg_text = m.group(1).strip()
                         seg_buf = seg_buf[m.end():]
                         yield {"event": "segment", "text": seg_text, "index": seg_idx, "ttft_ms": ttft_ms}
