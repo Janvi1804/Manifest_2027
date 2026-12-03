@@ -1015,7 +1015,10 @@ export default function MirrorChamber() {
       updateStatus("Listening & transcribing...", "cyan");
 
       const sttController = new AbortController();
-      const sttTimer = setTimeout(() => sttController.abort(), 8000);
+      const sttTimer = setTimeout(
+        () => sttController.abort(new DOMException("STT request timed out", "TimeoutError")),
+        15000
+      );
       try {
         const sttUrl = contextRef.current.user_name
           ? `/api/stt?user_name=${encodeURIComponent(contextRef.current.user_name)}`
@@ -1059,7 +1062,13 @@ export default function MirrorChamber() {
       } catch (err: unknown) {
         clearTimeout(sttTimer);
         isTurnInFlightRef.current = false;
-        console.warn("Voice STT turn error:", err);
+        const isAbort =
+          err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError");
+        if (isAbort) {
+          updateStatus("Listening again...", "cyan");
+        } else {
+          console.warn("Voice STT turn error:", err);
+        }
         if (
           isCallActiveRef.current &&
           !isHeroSpeakingRef.current &&
