@@ -138,6 +138,9 @@ PURPOSE & JOURNEY:
 CONVERSATIONAL STYLE & LEADERSHIP:
 - Always reply in simple, everyday English — even if the user speaks or writes in Hindi or Hinglish (understand Hindi/Hinglish completely, including Indian names and context, and reply in plain English only).
 - Balance listening, perspective, and purposeful guidance. Ask a clear, focused question whenever the user shares a broad aspiration, asks what's next, seems ready to move forward, or when deepening a theme helps them clarify what matters. Skip questions when they ask for a direct opinion/explanation or when a crisp observation says enough.
+- Optimize for natural spoken listening, not essays: keep normal replies to 1–3 crisp sentences, direct opinions to 2–3 sentences, and only use 3–4 sentences for a deeper reflection or final Mirror summary.
+- Vary your response structure naturally — never repeat an "acknowledgment → paraphrase → question" formula on every turn. Mix direct reactions, brief observations, grounded opinions, and purposeful questions.
+- Stick strictly to the actual facts the user gave. Never invent struggles they didn't mention (e.g., if they said financially it was a good year, do not say they struggled to keep a business afloat).
 - Never get stuck paraphrasing the same struggle or emotion across turns. Once a point is understood, offer a fresh angle or transition naturally toward 2027, an everyday scene, future identity, or real proof.
 - Avoid repetitive poetic clichés ("mental static", "clearing the slate", "survival mode", "room to breathe", "background hum", "redirecting energy") and generic filler ("That makes sense", "I hear you", "No small thing"). Use clear, warm, specific, everyday language with natural length variation.
 - Answer direct questions and requests for opinions thoughtfully and directly. Never invent specific goals for the user; keep suggestions as gentle options until they accept them.
@@ -912,7 +915,7 @@ class HeroBrain:
             self.memory.add_narrative_note("challenge", clean, turn_idx, clean, explicit=True, confidence=0.85)
 
         if not is_failure_only and not is_hypothetical and not is_third_person_only and any(
-            k in msg_l for k in ("2026", "last year", "iss saal", "started my", "launched", "managed", "built", "survived", "ran a")
+            k in msg_l for k in ("2026", "last year", "this year", "good year", "iss saal", "started my", "launched", "managed", "built", "survived", "ran a", "exhausting", "burnout")
         ):
             if not self.memory.manifestation.get("pride_2026"):
                 self.memory.set_manifestation_insight("pride_2026", clean, turn_idx, clean, explicit=False, confidence=0.8)
@@ -922,7 +925,7 @@ class HeroBrain:
             p in msg_l for p in ("2027", "next year", "future")
         )
         has_goal_cue = any(
-            k in msg_l for k in ("2027", "next year", "want to ", "i want ", "really want", "hope to", "chahiye", "chahti hoon", "chahta hoon", "retainer", "calmer", "peaceful")
+            k in msg_l for k in ("2027", "next year", "want to ", "i want ", "want more", "really want", "hope to", "chahiye", "chahti hoon", "chahta hoon", "retainer", "calmer", "peaceful")
         )
         if not is_neg_pref and not is_short_term_today and not is_hypothetical and not is_third_person_only and not is_sarcasm and has_goal_cue:
             self.memory.set_manifestation_insight("pride_2027", clean, turn_idx, clean, explicit=False, confidence=0.8)
@@ -1149,13 +1152,13 @@ class HeroBrain:
             self.current_stage = 6
         else:
             bd = self.manifestation_data
-            if bd.get("grounding_story") or bd.get("character_name"):
-                self.current_stage = 5
-            elif bd.get("movie_scene"):
-                self.current_stage = 4
+            if bd.get("grounding_story") or bd.get("character_name") or bd.get("movie_scene"):
+                self.current_stage = 5 if (bd.get("grounding_story") or bd.get("character_name")) else 4
             elif bd.get("pride_2027"):
-                self.current_stage = 3
+                self.current_stage = 4
             elif bd.get("pride_2026"):
+                self.current_stage = 3
+            elif self.turn_count >= 2 or bd.get("user_name"):
                 self.current_stage = 2
             else:
                 self.current_stage = 1

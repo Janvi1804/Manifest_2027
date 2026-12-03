@@ -278,7 +278,10 @@ export default function MirrorChamber() {
   const speechPlaybackTokenRef = useRef(0);
   const activeTtsControllersRef = useRef<Set<AbortController>>(new Set());
   const currentSpeakingFullTextRef = useRef("");
+  const lastHeroSpokenTextRef = useRef("");
   const lastInterruptedHeardTextRef = useRef("");
+  const activeRecordingSessionIdRef = useRef(0);
+  const lastPlaybackStopReasonRef = useRef<string>("none");
   const fillerBlobUrlsRef = useRef<string[]>([]);
   const fillerAudioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -356,11 +359,17 @@ export default function MirrorChamber() {
     }
   }, []);
 
-  const stopAudio = useCallback(() => {
+  const stopAudio = useCallback((reason: string = "explicit_stop") => {
     speechPlaybackTokenRef.current += 1;
+    lastPlaybackStopReasonRef.current = reason;
+    if (process.env.NODE_ENV !== "production") {
+      console.debug("[HeroVoice] stopAudio", { reason, wasSpeaking: isHeroSpeakingRef.current });
+    }
     // Snapshot how much of Hero's response was actually played before interruption
     if (isHeroSpeakingRef.current && currentSpeakingFullTextRef.current) {
       const fullTxt = currentSpeakingFullTextRef.current;
+      lastHeroSpokenTextRef.current = fullTxt;
+      lastHeroSpeechEndedAtRef.current = Date.now();
       const el = currentAudioRef.current;
       let heardRatio = 0.25;
       if (el && Number.isFinite(el.duration) && el.duration > 0) {
@@ -373,7 +382,7 @@ export default function MirrorChamber() {
     // Abort any pending/prefetching TTS requests immediately
     activeTtsControllersRef.current.forEach((ctrl) => {
       try {
-        ctrl.abort();
+        ctrl.abort(new DOMException(`Playback stopped: ${reason}`, "AbortError"));
       } catch {}
     });
     activeTtsControllersRef.current.clear();
@@ -390,6 +399,10 @@ export default function MirrorChamber() {
       fillerAudioRef.current = null;
     }
     if (currentAudioRef.current) {
+      currentAudioRef.current.onplaying = null;
+      currentAudioRef.current.onended = null;
+      currentAudioRef.current.onerror = null;
+      currentAudioRef.current.volume = 1.0;
       currentAudioRef.current.pause();
       currentAudioRef.current.currentTime = 0;
       currentAudioRef.current = null;
@@ -403,6 +416,8 @@ export default function MirrorChamber() {
   }, []);
 
   const stopRecognitionSafe = useCallback(() => {
+    // Invalidate any in-flight MediaRecorder session BEFORE stopping so stale onstop callbacks never submit STT
+    activeRecordingSessionIdRef.current += 1;
     clearIdleCheckinTimer();
     if (restartTimerRef.current) {
       clearTimeout(restartTimerRef.current);
@@ -794,6 +809,7 @@ export default function MirrorChamber() {
 
                     const el = sharedAudioElRef.current || new Audio();
                     currentAudioRef.current = el;
+                    el.volume = 1.0;
                     if (!audibleStreamStarted) {
                       audibleStreamStarted = true;
                       isHeroSpeakingRef.current = true;
@@ -801,14 +817,26 @@ export default function MirrorChamber() {
                       setCoreState("core-speaking");
                       updateStatus("Hero is speaking...", "cyan");
                       stopRecognitionSafe();
+                      watchForBargeIn();
                     }
                     playedParts.push(item.text);
                     currentSpeakingFullTextRef.current = playedParts.join(" ");
+                    lastHeroSpokenTextRef.current = currentSpeakingFullTextRef.current;
                     await new Promise<void>((resolve) => {
+                      el.onplaying = null;
+                      el.onended = () => {
+                        lastPlaybackStopReasonRef.current = "segment_complete";
+                        resolve();
+                      };
+                      el.onerror = () => {
+                        lastPlaybackStopReasonRef.current = "playback_error";
+                        resolve();
+                      };
                       el.src = item.url!;
-                      el.onended = () => resolve();
-                      el.onerror = () => resolve();
-                      el.play().catch(() => resolve());
+                      el.play().catch(() => {
+                        lastPlaybackStopReasonRef.current = "playback_rejected";
+                        resolve();
+                      });
                     });
                   }
                 } finally {
@@ -818,13 +846,29 @@ export default function MirrorChamber() {
                     } catch {}
                   });
                   if (speechPlaybackTokenRef.current === myStreamToken && audibleStreamStarted) {
+                    lastPlaybackStopReasonRef.current = "playback_complete";
+                    lastHeroSpeechEndedAtRef.current = Date.now();
                     isHeroSpeakingRef.current = false;
                     setIsHeroSpeaking(false);
                     currentSpeakingFullTextRef.current = "";
-                    if (isCallActiveRef.current && !isCeremonyFinishedRef.current) {
+                    if (isCeremonyFinishedRef.current) {
+                      stopRecognitionSafe();
+                      setCoreState("core-idle");
+                      updateStatus("Manifestation ready", "emerald");
+                    } else if (isCallActiveRef.current) {
                       setCoreState("core-listening");
                       updateStatus("Hero is listening...", "emerald");
-                      startRecognitionSafe();
+                      // 320ms speaker-tail cooldown before reopening mic recorder
+                      setTimeout(() => {
+                        if (
+                          speechPlaybackTokenRef.current === myStreamToken &&
+                          isCallActiveRef.current &&
+                          !isHeroSpeakingRef.current &&
+                          !isCeremonyFinishedRef.current
+                        ) {
+                          startRecognitionSafe();
+                        }
+                      }, 320);
                     }
                   }
                 }
@@ -1055,6 +1099,41 @@ export default function MirrorChamber() {
           return;
         }
 
+        // Reject assistant playback echo: short transcript arriving right after Hero spoke with >=65% word overlap
+        const msSinceHeroSpoke = Date.now() - lastHeroSpeechEndedAtRef.current;
+        const heroWords = new Set(
+          (lastHeroSpokenTextRef.current || "")
+            .toLowerCase()
+            .replace(/[^a-z0-9\s]/g, "")
+            .split(/\s+/)
+            .filter((w) => w.length >= 3)
+        );
+        const userWords = transcript
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, "")
+          .split(/\s+/)
+          .filter((w) => w.length >= 3);
+        const overlapCount = userWords.filter((w) => heroWords.has(w)).length;
+        const isProbableEcho =
+          msSinceHeroSpoke < 3500 &&
+          userWords.length >= 2 &&
+          userWords.length <= 12 &&
+          overlapCount / userWords.length >= 0.65;
+        if (isProbableEcho) {
+          if (process.env.NODE_ENV !== "production") {
+            console.debug("[HeroVoice] rejected probable assistant echo:", transcript);
+          }
+          isTurnInFlightRef.current = false;
+          if (
+            isCallActiveRef.current &&
+            !isHeroSpeakingRef.current &&
+            !isCeremonyFinishedRef.current
+          ) {
+            startWhisperListeningRef.current();
+          }
+          return;
+        }
+
         // Release lock so sendTurn immediately renders the user's
         // transcript bubble and sends /api/chat without waiting on STT+LLM together.
         isTurnInFlightRef.current = false;
@@ -1090,9 +1169,13 @@ export default function MirrorChamber() {
           sampleRate: 16000,
           echoCancellation: true,
           noiseSuppression: true,
-          autoGainControl: true,
+          autoGainControl: false,
         },
       });
+      if (process.env.NODE_ENV !== "production") {
+        const trackSettings = stream.getAudioTracks()[0]?.getSettings?.();
+        console.debug("[HeroVoice] mic track settings:", trackSettings);
+      }
       mediaStreamRef.current = stream;
       const AudioCtx =
         window.AudioContext ||
@@ -1357,9 +1440,11 @@ export default function MirrorChamber() {
     } catch {
       recorder = new MediaRecorder(mediaStreamRef.current!, { mimeType });
     }
+    const myRecSessionId = ++activeRecordingSessionIdRef.current;
     mediaRecorderRef.current = recorder;
 
     recorder.ondataavailable = (e) => {
+      if (myRecSessionId !== activeRecordingSessionIdRef.current) return;
       if (!e.data || e.data.size === 0) return;
       if (vadHasSpeechRef.current) {
         audioChunksRef.current.push(e.data);
@@ -1378,12 +1463,16 @@ export default function MirrorChamber() {
 
     recorder.onstop = async () => {
       if (
+        myRecSessionId !== activeRecordingSessionIdRef.current ||
+        isHeroSpeakingRef.current ||
         !isCallActiveRef.current ||
         isCeremonyFinishedRef.current ||
         !vadHasSpeechRef.current ||
         audioChunksRef.current.length === 0
-      )
+      ) {
+        audioChunksRef.current = [];
         return;
+      }
       const blob = new Blob(audioChunksRef.current, { type: mimeType });
       audioChunksRef.current = [];
       const rawDurationSec =
@@ -1597,8 +1686,10 @@ export default function MirrorChamber() {
     const watchStartedAt = Date.now();
     // Require deliberate, sustained close-mic speech so background noise, taps, or Hero's own speaker bleed never interrupt.
     const BARGE_IN_MIN_RMS = 0.075;
+    const BARGE_IN_STAGE1_MS = 180;
     const BARGE_IN_SUSTAIN_MS = 420;
     const BARGE_IN_GRACE_MS = 500;
+    let duckedForCandidate = false;
 
     const tick = () => {
       if (
@@ -1607,6 +1698,7 @@ export default function MirrorChamber() {
         !isCallActiveRef.current ||
         isCeremonyFinishedRef.current
       ) {
+        if (currentAudioRef.current) currentAudioRef.current.volume = 1.0;
         bargeInRafIdRef.current = null;
         return;
       }
@@ -1632,9 +1724,16 @@ export default function MirrorChamber() {
 
       if (rms > dynamicThreshold) {
         if (!candidateStart) candidateStart = Date.now();
-        if (Date.now() - candidateStart >= BARGE_IN_SUSTAIN_MS) {
+        const elapsed = Date.now() - candidateStart;
+        // Stage 1: Probable human speech — duck playback instead of immediately hard-killing it
+        if (!duckedForCandidate && elapsed >= BARGE_IN_STAGE1_MS) {
+          duckedForCandidate = true;
+          if (currentAudioRef.current) currentAudioRef.current.volume = 0.25;
+        }
+        // Stage 2: Confirmed sustained interruption
+        if (elapsed >= BARGE_IN_SUSTAIN_MS) {
           bargeInRafIdRef.current = null;
-          stopAudio();
+          stopAudio("user_interruption");
           setCoreState("core-interrupted");
           updateStatus("Got it — go ahead...", "cyan");
           if (whisperEnabledRef.current) {
@@ -1646,6 +1745,11 @@ export default function MirrorChamber() {
           return;
         }
       } else {
+        // Brief backchannel ("hmm", "yeah") or noise spike dropped before confirmation: resume cleanly
+        if (duckedForCandidate && currentAudioRef.current) {
+          currentAudioRef.current.volume = 1.0;
+        }
+        duckedForCandidate = false;
         candidateStart = 0;
       }
       bargeInRafIdRef.current = requestAnimationFrame(tick);
@@ -1755,6 +1859,7 @@ export default function MirrorChamber() {
 
       try {
         currentSpeakingFullTextRef.current = text;
+        lastHeroSpokenTextRef.current = text;
         const chunks =
           directAudioUrl || audioBase64 ? [text] : splitIntoSpeechChunks(text);
 

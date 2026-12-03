@@ -71,3 +71,27 @@ def test_adaptive_leadership_actions_and_date_grounding():
     prompt = b._build_llm_prompt("What about 2027?", {"label": "Reflective", "is_uncertain": True}, {"preferred_depth": "medium"})
     assert "Today's date:" in prompt
     assert "TRANSITION & INVITE" in prompt
+
+
+def test_phase_synchronization_and_john_v_extraction(monkeypatch):
+    monkeypatch.setattr(brain_mod, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(brain_mod, "GROQ_API_KEY", "")
+
+    async def _run():
+        b = HeroBrain()
+        r0 = await b.process_turn_async("")
+        assert r0["stage_name"] == "OPEN"
+
+        r1 = await b.process_turn_async("My name is John V.")
+        assert r1["stage_name"] == "CONVERSATION"
+
+        r2 = await b.process_turn_async("Financially it was a good year, but personally it was exhausting.")
+        assert r2["manifestation_board"]["pride_2026"] != ""
+        assert r2["stage_name"] == "REFLECTION"
+
+        r3 = await b.process_turn_async("In 2027 I want more confidence.")
+        assert "confidence" in r3["manifestation_board"]["pride_2027"].lower()
+        assert r3["stage_name"] == "VISION"
+
+    asyncio.run(_run())
+
