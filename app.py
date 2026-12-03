@@ -282,14 +282,19 @@ async def create_miro_board(req: MiroCreateRequest):
 
     merged_board: Dict[str, Any] = dict(req.board_data or {})
     if req.session_id and req.session_id in SESSION_STORE:
-        await SESSION_STORE[req.session_id].flush_pending_extractions()
-        session_board = SESSION_STORE[req.session_id].manifestation_data or {}
+        brain = SESSION_STORE[req.session_id]
+        if getattr(brain, "miro_board_result", None):
+            return JSONResponse({"success": True, **brain.miro_board_result})
+        await brain.flush_pending_extractions()
+        session_board = brain.manifestation_data or {}
         for k, v in session_board.items():
             if v and not merged_board.get(k):
                 merged_board[k] = v
 
     try:
         result = await create_miro_manifestation_board(merged_board, token)
+        if req.session_id and req.session_id in SESSION_STORE:
+            SESSION_STORE[req.session_id].miro_board_result = result
         return JSONResponse({"success": True, **result})
     except Exception as e:
         _report_error("miro", e)
