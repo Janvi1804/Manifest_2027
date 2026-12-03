@@ -42,6 +42,25 @@ def _keywords(text: str) -> Set[str]:
     }
 
 
+_CONCEPT_CLUSTERS: List[Set[str]] = [
+    {"dog", "pet", "puppy", "retriever", "cat", "animal", "bruno", "walk"},
+    {"coffee", "cafe", "cart", "espresso", "chai", "tea", "shop", "canteen", "bakery"},
+    {"family", "mom", "mother", "dad", "father", "parents", "sister", "brother", "hospital", "surgery", "health"},
+    {"work", "job", "office", "boss", "corporate", "overtime", "career", "business", "startup", "freelance", "clients", "company"},
+    {"morning", "evening", "routine", "balcony", "weekend", "sleep", "peace", "calm", "quiet", "sukoon"},
+    {"college", "school", "hackathon", "robotics", "exams", "coding", "python", "festival", "fest"},
+]
+
+
+def _expand_concepts(kws: Set[str]) -> Set[str]:
+    """Expand keywords with lightweight semantic concept tags for indirect memory recall."""
+    expanded = set(kws)
+    for idx, cluster in enumerate(_CONCEPT_CLUSTERS):
+        if kws & cluster:
+            expanded.add(f"__concept_{idx}")
+    return expanded
+
+
 def detect_language_style(text: str, previous_lang: str = "en") -> str:
     """Detect whether the user is communicating in English, Hindi (Devanagari), or Hinglish."""
     if not text or not text.strip():
@@ -240,26 +259,46 @@ class LayeredMemory:
             )
         )
 
-    def apply_correction(self, correction_text: str, turn_idx: int) -> None:
-        """Invalidate outdated or contradicted insights matching the correction, or the most recent inferred item."""
+    def apply_correction(self, correction_text: str, turn_idx: int) -> List[str]:
+        """Invalidate outdated insights matching the correction and preserve the new corrected info."""
         corr_kw = _keywords(correction_text)
-        invalidated = False
-        # First pass: invalidate any active item whose keywords overlap with the correction
-        if corr_kw:
+        superseded_cats: List[str] = []
+        # Extract replacement clause if user wrote "... — I want to stay in Mumbai" or "actually ..."
+        rep_match = re.search(
+            r"(?:—|--|\s-\s|\bactually\b|\binstead\b|\bi meant\b|\brather\b|\bput\b)\s*(.+)$",
+            correction_text,
+            re.IGNORECASE,
+        )
+        replacement_val = rep_match.group(1).strip(" .") if rep_match else ""
+        # Strip leading negative contrast ("not hackathon — robotics club")
+        if replacement_val.lower().startswith(("not ", "no ")):
+            replacement_val = ""
+        rep_kw = _keywords(replacement_val) if replacement_val else set()
+
+        # First pass: invalidate active items whose keywords overlap the old/contested part (excluding pure new tokens)
+        contested_kw = corr_kw - rep_kw if rep_kw else corr_kw
+        if contested_kw:
             for item in reversed(self.narrative_items):
-                if not item.superseded and (_keywords(item.value) & corr_kw):
+                if not item.superseded and (_keywords(item.value) & contested_kw):
                     item.superseded = True
                     if item.category in self.manifestation and self.manifestation[item.category] is item:
                         self.manifestation[item.category] = None
-                    invalidated = True
-        # Fallback: invalidate the most recent recent-turn active insight
-        if not invalidated:
+                        superseded_cats.append(item.category)
+
+        # Fallback: invalidate the most recent manifestation insight within the last 3 turns
+        if not superseded_cats:
             for item in reversed(self.narrative_items):
-                if not item.superseded and item.source_turn >= max(1, turn_idx - 3):
+                if (
+                    not item.superseded
+                    and item.category in self.manifestation
+                    and item.source_turn >= max(1, turn_idx - 3)
+                ):
                     item.superseded = True
-                    if item.category in self.manifestation and self.manifestation[item.category] is item:
+                    if self.manifestation[item.category] is item:
                         self.manifestation[item.category] = None
+                        superseded_cats.append(item.category)
                     break
+
         self.add_narrative_note(
             category="user_correction",
             value=correction_text,
@@ -268,6 +307,21 @@ class LayeredMemory:
             explicit=True,
             confidence=1.0,
         )
+
+        # Preserve the corrected replacement value in the superseded manifestation field
+        is_pure_negative = any(p in replacement_val.lower() for p in ("don't put", "do not put", "skip", "nothing"))
+        if replacement_val and superseded_cats and not is_pure_negative:
+            target_cat = superseded_cats[0]
+            if target_cat != "user_name":
+                self.set_manifestation_insight(
+                    target_cat,
+                    replacement_val,
+                    turn_idx=turn_idx,
+                    snippet=correction_text,
+                    explicit=True,
+                    confidence=1.0,
+                )
+        return superseded_cats
 
     def add_open_thread(self, topic: str) -> None:
         clean = (topic or "").strip()
@@ -285,15 +339,15 @@ class LayeredMemory:
     def retrieve_relevant_context(self, latest_user_msg: str, max_recent: int = 12) -> Dict[str, Any]:
         """Retrieve relevant narrative facts & earlier turns scored by semantic overlap + recency."""
         recent = self.working_turns[-max_recent:]
-        query_kw = _keywords(latest_user_msg)
+        query_kw = _expand_concepts(_keywords(latest_user_msg))
 
-        # Score all active narrative items by relevance to current query + recency + explicitness
+        # Score all active narrative items by direct + indirect concept overlap + recency + explicitness
         scored_narrative: List[Tuple[float, InsightRecord]] = []
         total_items = max(1, len(self.narrative_items))
         for idx, item in enumerate(self.narrative_items):
             if item.superseded:
                 continue
-            item_kw = _keywords(f"{item.value} {item.source_snippet}")
+            item_kw = _expand_concepts(_keywords(f"{item.value} {item.source_snippet}"))
             overlap = len(query_kw & item_kw)
             recency_bonus = (idx + 1) / total_items
             explicit_bonus = 0.5 if item.explicit else 0.0
@@ -306,12 +360,12 @@ class LayeredMemory:
             for _, it in scored_narrative[:8]
         ]
 
-        # Also retrieve relevant older user turns outside the recent window when query overlaps
+        # Also retrieve relevant older user turns outside the recent window (including indirect concept matches)
         relevant_older_turns: List[str] = []
         if query_kw and len(self.working_turns) > max_recent:
             older_pool = self.working_turns[:-max_recent]
             for t in older_pool:
-                if t.get("speaker") == "user" and (_keywords(t.get("text", "")) & query_kw):
+                if t.get("speaker") == "user" and (_expand_concepts(_keywords(t.get("text", ""))) & query_kw):
                     relevant_older_turns.append(f"Turn {t['turn']}: {t['text']}")
             relevant_older_turns = relevant_older_turns[-3:]
 

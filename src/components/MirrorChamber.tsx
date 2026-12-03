@@ -641,7 +641,7 @@ export default function MirrorChamber() {
   }, [appendMessage, clearIdleCheckinTimer, stopRecognitionSafe]);
 
   const applyTurnResponse = useCallback(
-    (data: TurnApiResponse) => {
+    (data: TurnApiResponse, skipAudio = false) => {
       if (data.session_id) {
         currentSessionIdRef.current = data.session_id;
         setSessionId(data.session_id);
@@ -680,14 +680,18 @@ export default function MirrorChamber() {
         appendMessage("hero", data.hero_response, false, stageNameForMsg);
       };
 
-      // playSpeech fires this the moment audio.onplay happens (with its own
-      // onerror/catch fallback), so the text bubble appears in sync with
-      // the voice instead of 2-4s ahead of it.
-      playSpeechRef.current(
-        data.hero_response,
-        showHeroMessage,
-        data.audio_base64 || null
-      );
+      if (skipAudio) {
+        showHeroMessage();
+      } else {
+        // playSpeech fires this the moment audio.onplay happens (with its own
+        // onerror/catch fallback), so the text bubble appears in sync with
+        // the voice instead of 2-4s ahead of it.
+        playSpeechRef.current(
+          data.hero_response,
+          showHeroMessage,
+          data.audio_base64 || null
+        );
+      }
 
       if (data.is_finished) {
         isCeremonyFinishedRef.current = true;
@@ -728,29 +732,167 @@ export default function MirrorChamber() {
           attemptController.abort();
         }, 20000);
         try {
-          const resp = await fetch("/api/chat", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: attemptController.signal,
-            body: JSON.stringify({
-              session_id: currentSessionIdRef.current,
-              user_message: userMessage,
-              was_interrupted: wasInterrupted,
-              interrupted_heard_text: wasInterrupted ? lastInterruptedHeardTextRef.current : "",
-              current_stage: currentStageRef.current,
-              voice: selectedVoiceRef.current,
-              context: {
-                ...contextRef.current,
-                manifestation_board: boardDataRef.current,
-                skipped_fields: skippedFieldsRef.current,
-                recent_history: messagesRef.current.slice(-12).map((m) => ({
-                  speaker: m.speaker,
-                  text: m.text,
-                })),
-              },
-              audio_duration_sec: durationSec,
-            }),
+          const turnId = `turn_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+          const requestBody = JSON.stringify({
+            session_id: currentSessionIdRef.current,
+            turn_id: turnId,
+            user_message: userMessage,
+            was_interrupted: wasInterrupted,
+            interrupted_heard_text: wasInterrupted ? lastInterruptedHeardTextRef.current : "",
+            current_stage: currentStageRef.current,
+            voice: selectedVoiceRef.current,
+            context: {
+              ...contextRef.current,
+              manifestation_board: boardDataRef.current,
+              skipped_fields: skippedFieldsRef.current,
+              recent_history: messagesRef.current.slice(-12).map((m) => ({
+                speaker: m.speaker,
+                text: m.text,
+              })),
+            },
+            audio_duration_sec: durationSec,
           });
+
+          let data: TurnApiResponse | null = null;
+          let audibleStreamStarted = false;
+          // Attempt SSE streaming first and begin audible playback on segment 0 while later segments stream
+          try {
+            const streamResp = await fetch("/api/chat-stream", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              signal: attemptController.signal,
+              body: requestBody,
+            });
+            const ctype = streamResp.headers.get("content-type") || "";
+            if (streamResp.ok && ctype.includes("text/event-stream") && streamResp.body) {
+              const reader = streamResp.body.getReader();
+              const decoder = new TextDecoder();
+              let sseBuf = "";
+              const segAudioPromises: Promise<{ url: string | null; text: string }>[] = [];
+              let streamClosed = false;
+              let playerRunning = false;
+              const myStreamToken = (speechPlaybackTokenRef.current += 1);
+              const streamTempUrls: string[] = [];
+
+              const runOrderedAudioQueue = async () => {
+                if (playerRunning) return;
+                playerRunning = true;
+                let idx = 0;
+                const playedParts: string[] = [];
+                try {
+                  while (true) {
+                    if (speechPlaybackTokenRef.current !== myStreamToken) break;
+                    if (idx >= segAudioPromises.length) {
+                      if (streamClosed) break;
+                      await new Promise((r) => setTimeout(r, 30));
+                      continue;
+                    }
+                    const item = await segAudioPromises[idx];
+                    idx += 1;
+                    if (speechPlaybackTokenRef.current !== myStreamToken) break;
+                    if (!item?.url) continue;
+
+                    const el = sharedAudioElRef.current || new Audio();
+                    currentAudioRef.current = el;
+                    if (!audibleStreamStarted) {
+                      audibleStreamStarted = true;
+                      isHeroSpeakingRef.current = true;
+                      setIsHeroSpeaking(true);
+                      setCoreState("core-speaking");
+                      updateStatus("Hero is speaking...", "cyan");
+                      stopRecognitionSafe();
+                    }
+                    playedParts.push(item.text);
+                    currentSpeakingFullTextRef.current = playedParts.join(" ");
+                    await new Promise<void>((resolve) => {
+                      el.src = item.url!;
+                      el.onended = () => resolve();
+                      el.onerror = () => resolve();
+                      el.play().catch(() => resolve());
+                    });
+                  }
+                } finally {
+                  streamTempUrls.forEach((u) => {
+                    try {
+                      URL.revokeObjectURL(u);
+                    } catch {}
+                  });
+                  if (speechPlaybackTokenRef.current === myStreamToken && audibleStreamStarted) {
+                    isHeroSpeakingRef.current = false;
+                    setIsHeroSpeaking(false);
+                    currentSpeakingFullTextRef.current = "";
+                    if (isCallActiveRef.current && !isCeremonyFinishedRef.current) {
+                      setCoreState("core-listening");
+                      updateStatus("Hero is listening...", "emerald");
+                      startRecognitionSafe();
+                    }
+                  }
+                }
+              };
+
+              while (true) {
+                const { done, value } = await reader.read();
+                if (done) {
+                  streamClosed = true;
+                  break;
+                }
+                sseBuf += decoder.decode(value, { stream: true });
+                let nlIdx: number;
+                while ((nlIdx = sseBuf.indexOf("\n")) !== -1) {
+                  const line = sseBuf.slice(0, nlIdx).trim();
+                  sseBuf = sseBuf.slice(nlIdx + 1);
+                  if (!line.startsWith("data:")) continue;
+                  const ev = JSON.parse(line.slice(5).trim());
+                  if (ev.turn_id && ev.turn_id !== turnId) continue;
+                  if (ev.event === "segment" && ev.text) {
+                    const segText = String(ev.text);
+                    const ttsCtrl = new AbortController();
+                    activeTtsControllersRef.current.add(ttsCtrl);
+                    const p = fetch(
+                      `/api/tts?text=${encodeURIComponent(segText)}&voice=${encodeURIComponent(selectedVoiceRef.current)}`,
+                      { signal: ttsCtrl.signal }
+                    )
+                      .then(async (r) => {
+                        if (!r.ok || speechPlaybackTokenRef.current !== myStreamToken) return { url: null, text: segText };
+                        const blob = await r.blob();
+                        const objUrl = URL.createObjectURL(blob);
+                        streamTempUrls.push(objUrl);
+                        return { url: objUrl, text: segText };
+                      })
+                      .catch(() => ({ url: null, text: segText }))
+                      .finally(() => activeTtsControllersRef.current.delete(ttsCtrl));
+                    segAudioPromises.push(p);
+                    if (segAudioPromises.length === 1) {
+                      void runOrderedAudioQueue();
+                    }
+                  } else if (ev.event === "done") {
+                    streamClosed = true;
+                    data = ev as TurnApiResponse;
+                  } else if (ev.event === "error") {
+                    streamClosed = true;
+                    throw new Error(ev.error || "Stream error");
+                  }
+                }
+              }
+            }
+          } catch (streamErr) {
+            if (attemptController.signal.aborted || audibleStreamStarted) throw streamErr;
+            data = null;
+          }
+
+          if (!data) {
+            const resp = await fetch("/api/chat", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              signal: attemptController.signal,
+              body: requestBody,
+            });
+            if (!resp.ok) {
+              throw new Error(`HTTP ${resp.status}`);
+            }
+            data = await resp.json();
+          }
+
           clearTimeout(attemptTimer);
           controller.signal.removeEventListener("abort", onParentAbort);
 
@@ -758,15 +900,16 @@ export default function MirrorChamber() {
             isTurnInFlightRef.current = false;
             return;
           }
-
-          if (!resp.ok) {
-            throw new Error(`HTTP ${resp.status}`);
+          if (currentTurnAbortControllerRef.current !== controller) {
+            return;
           }
-          const data: TurnApiResponse = await resp.json();
+
           lastInterruptedHeardTextRef.current = "";
           lastFailedTurnRef.current = null;
           setTurnError(null);
-          applyTurnResponse(data);
+          if (data) {
+            applyTurnResponse(data, audibleStreamStarted);
+          }
           return;
         } catch (err: unknown) {
           clearTimeout(attemptTimer);
@@ -1445,7 +1588,7 @@ export default function MirrorChamber() {
     const watchStartedAt = Date.now();
     // Require deliberate, sustained close-mic speech so background noise, taps, or Hero's own speaker bleed never interrupt.
     const BARGE_IN_MIN_RMS = 0.075;
-    const BARGE_IN_SUSTAIN_MS = 350;
+    const BARGE_IN_SUSTAIN_MS = 420;
     const BARGE_IN_GRACE_MS = 500;
 
     const tick = () => {

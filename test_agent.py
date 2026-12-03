@@ -60,3 +60,33 @@ def test_conversation_first_no_forced_interview():
     r5 = brain.process_turn("Yes, ready.")
     assert r5["hero_response"] == CEREMONIAL_CLOSE_STATEMENT
     assert r5["is_finished"] is True
+
+
+def test_extraction_guards_negative_and_ordinary_events():
+    brain = HeroBrain({"user_name": "Aarav"})
+    brain._extract_insights_sync("I do not want to start a business in 2027.", 1)
+    assert brain.manifestation_data["pride_2027"] == ""
+
+    brain._extract_insights_sync("I had coffee this morning before going to work.", 2)
+    assert brain.manifestation_data["movie_scene"] == ""
+
+    brain._extract_insights_sync("I failed my project in 2026.", 3)
+    assert brain.manifestation_data["pride_2026"] == ""
+
+    brain._extract_insights_sync("I want to take a break today.", 4)
+    assert brain.manifestation_data["pride_2027"] == ""
+
+
+def test_readiness_and_confirmation_guards():
+    for phrase in (
+        "I am not ready for my manifestation board.",
+        "I don't want to finish yet.",
+        "Yes, but that is wrong.",
+        "Please change it first.",
+        "I'm not sure about that.",
+    ):
+        brain = HeroBrain({"user_name": "Sana"})
+        brain.phase = "MIRROR"
+        brain.mirror_text_sent = True
+        res = brain.process_turn(phrase)
+        assert res["is_finished"] is False, f"Premature close on: {phrase}"

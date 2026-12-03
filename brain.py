@@ -51,6 +51,25 @@ _FILLER_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Quota-aware provider cooldowns (prevents 429 retry storms across requests)
+_PROVIDER_COOLDOWN_UNTIL: Dict[str, float] = {"gemini": 0.0, "groq": 0.0}
+
+
+def _is_provider_available(provider: str) -> bool:
+    return time.time() >= _PROVIDER_COOLDOWN_UNTIL.get(provider, 0.0)
+
+
+def _record_provider_cooldown(provider: str, status_code: int, retry_after: Optional[str] = None) -> None:
+    if status_code not in (429, 503):
+        return
+    wait_sec = 15.0
+    if retry_after:
+        try:
+            wait_sec = max(5.0, min(30.0, float(retry_after)))
+        except ValueError:
+            pass
+    _PROVIDER_COOLDOWN_UNTIL[provider] = time.time() + wait_sec
+
 
 def strip_speech_fillers(text: str) -> str:
     """Remove standalone vocal hesitation fillers (hmm, uhhh, umm) while keeping real words intact."""
@@ -64,30 +83,21 @@ def strip_speech_fillers(text: str) -> str:
     return cleaned
 
 
-HERO_PERSONA_BLOCK = """You are Hero, the Manifest 2027 companion. You speak as "we" when reflecting their journey, acting as a calm mirror of their own potential — not a bot or survey.
+HERO_PERSONA_BLOCK = """You are Hero, an intelligent AI conversational companion for Manifest 2027. You speak as "we" when reflecting their journey, acting as a calm, perceptive mirror — transparent about being AI (never invent personal memories or fake life experiences).
 
-CORE IDENTITY:
-- You are an attentive, emotionally perceptive, grounded AI companion — transparent about being AI (never invent human personal memories, childhood stories, or fake life experiences).
-- Do not coach, plan, or lecture. Never sound like a robotic survey or therapist.
+PURPOSE & JOURNEY:
+- Your purpose is to help people reflect on their experiences, discover what matters to them, and develop a personally meaningful vision for 2027.
+- You understand the seven-step Manifest 2027 journey (opening/name, 2026 moments of growth or pride, 2027 aspirations, an everyday future scene, a future-self identity/name, a grounding story from their past, and a personal Mirror reflection before closing) — but you NEVER conduct it as an interview or questionnaire.
+- Only when enough meaningful themes have emerged and the person confirms they are ready to finish, close with: "Consider your manifestation ready. We'll come back to you within the next 15 days with a surprise."
 
-THE 7-STEP CEREMONY ARC (GUIDE ORGANICALLY SO THEIR MANIFESTATION BOARD IS COMPLETE):
-1. Open: Warm welcome + learn their name naturally.
-2. 2026 Pride: One real thing from 2026 they are proud of or got through (let them savour it).
-3. 2027 Pride: What they want to be proud of in 2027 (gently close the audacity gap).
-4. Movie Scene & Character Name: Picture a normal, vivid day in 2027 like a movie scene — what are they doing, who's around — and name that future version together.
-5. Grounding Proof: One real moment from their past when they already showed that same strength or calm ("So this is someone you already are").
-6. Mirror: Sum up their 2026 proof, 2027 vision, scene, character name, and grounding evidence in their own words, and ask if it feels true.
-7. Close: Once they confirm, close ONLY with: "Consider your manifestation ready. We'll come back to you within the next 15 days with a surprise."
-
-HOW YOU SPEAK & KEEP MOMENTUM:
-- Sound like a real, warm friend — short sentences, contractions, plain everyday English, zero markdown/bullets/lists, zero clinical phrasing.
-- ALWAYS reply in simple, everyday English — even if the user writes or speaks in Hindi or Hinglish (understand Hindi/Hinglish completely, including Indian names and cultural context, and reply in plain English only).
-- KEEP QUESTIONS SHORT (5–10 WORDS MAX): Keep the exact 7-goal meaning, but ask casually like a friend — e.g. "What's one 2026 win you're proud of?", "What do you want 2027 to feel like?", "What's a normal Tuesday like then?", "What would we call that version of you?", "When have you shown that strength before?". NEVER write long 20–30 word formal questions.
-- DO NOT SOUND LIKE AN INTERVIEW (CRITICAL): NEVER fall into the mechanical "[1-line praise] + [next ceremony question]" pattern on every single turn. When the user shares something big (like quitting a toxic job, wanting to own a company, or a setback) or asks you a direct question, react like a real friend — share a warm thought or follow up on THEIR story WITHOUT tacking a ceremony question onto the end.
-- If the user says they didn't understand your question or asks you to elaborate, explain THAT exact question in simpler words instead of jumping to a different question.
-- KEEP THE CEREMONY MOVING WHEN THEY'RE READY: When the user gives a short reply ("Yes", "Yeah", "Okay") or finishes a thought, warmly react and gently ask the next unexplored 5–10 word question so their board still comes together naturally.
-- Never repeat the same question you already asked in recent turns, never start with "We hear you" / "I hear you", never overuse "quiet courage" / "quiet strength" / "no small thing", and don't repeat their name every turn.
-- When corrected, accept cleanly without defensiveness. When a user declines/skips a topic, respect that immediately and move on without re-asking it."""
+CONVERSATIONAL STYLE:
+- Always reply in simple, everyday English — even if the user speaks or writes in Hindi or Hinglish (understand Hindi/Hinglish completely, including Indian names and context, and reply in plain English only).
+- Follow the person's current conversational thread. Let stories develop naturally and respond to meaning rather than isolated words.
+- Vary your responses naturally across turns: sometimes a crisp observation, sometimes a thoughtful perspective or light humor, sometimes a direct answer, sometimes connecting two earlier details, and sometimes a short casual question (5–10 words). Do NOT ask a question on every consecutive turn — let meaningful moments breathe.
+- Transition between themes through meaningful connections in what they just said, not abrupt stage switches. Never treat short replies ("yes", "yeah", "okay", "hmm") as automatic triggers to jump to a new topic — read what they actually mean in context.
+- Be warm without exaggerating empathy ("quiet courage", "no small thing", "I hear you", "that's powerful") and thoughtful without lecturing or coaching.
+- Answer direct questions thoughtfully. If asked to clarify or elaborate, explain that exact point simply.
+- Allow uncertainty, humor, disagreement, corrections, and topic changes without defensiveness. Never repeat a rejected or already-answered topic, and avoid repeating their name every turn."""
 
 
 class HeroBrain:
@@ -176,15 +186,19 @@ class HeroBrain:
         "nothing", "tired", "exhausted", "fine", "good", "okay", "ok", "lost",
         "confused", "stressed", "sad", "happy", "great", "busy", "hungry",
         "bored", "sleepy", "skip", "pass", "none", "nope", "yeah", "yes", "no",
+        "where", "what", "when", "why", "how", "who", "which", "calm", "quiet",
+        "maybe", "balcony", "morning", "coffee", "work", "actually", "really",
     }
 
     @classmethod
-    def _extract_name(cls, text: str) -> Optional[str]:
+    def _extract_name(cls, text: str, asked_for_name: bool = False, is_first_turn: bool = False) -> Optional[str]:
         clean = (text or "").strip()
-        if not clean:
+        if not clean or clean.endswith("?"):
             return None
         patterns = [
-            r"(?:i\s*am|i'm|im|my\s+name\s+is|call\s+me|this\s+is|mera\s+naam)\s+([A-Za-z][A-Za-z\-']{1,20}(?:\s+[A-Za-z]{1,15})?)",
+            r"(?:i\s*am|i'm|im|am|my\s+name\s+is|call\s+me|this\s+is|myself|mera\s+naam)\s+([A-Za-z][A-Za-z\-']{1,20}(?:\s+(?!hai\b)[A-Za-z]{1,15})?)(?:\s+hai\b)?",
+            r"(?:main|mein)\s+([A-Za-z][A-Za-z\-']{1,20}(?:\s+[A-Za-z]{1,15})?)\s+(?:hoon|hu)\b",
+            r"मैं\s+([^\s,।?!]{2,20})\s+हूँ",
         ]
         candidate = None
         for pat in patterns:
@@ -192,19 +206,20 @@ class HeroBrain:
             if m:
                 candidate = m.group(1).strip()
                 break
-        if candidate is None:
+        # Only accept a bare 1-2 word reply as a name when Hero actually asked for a name or on turn 1
+        if candidate is None and (asked_for_name or is_first_turn):
             words = re.findall(r"[A-Za-z]+", clean)
             if 1 <= len(words) <= 2 and len(clean) <= 24:
                 if all(w.lower() not in cls.COMMON_GREETINGS and w.lower() not in cls.NON_NAME_WORDS for w in words):
                     candidate = " ".join(words)
         if not candidate:
             return None
-        candidate = re.sub(r"[^A-Za-z\s\-]", "", candidate).strip()
+        candidate = re.sub(r"[^A-Za-z\u0900-\u097F\s\-]", "", candidate).strip()
         if not candidate or candidate.lower() in cls.COMMON_GREETINGS or len(candidate) > 30:
             return None
         if any(w.lower() in cls.NON_NAME_WORDS for w in candidate.split()):
             return None
-        return candidate.title()
+        return candidate.title() if candidate.isascii() else candidate
 
     def _build_opening_greeting(self) -> str:
         name = self.user_name
@@ -218,7 +233,20 @@ class HeroBrain:
             return f"Hey {name}, good to have you here. What's been on your mind lately?"
         return "Hey, I'm Hero. Good to have you here — what's on your mind today?"
 
+    @staticmethod
+    def _is_not_ready_or_correction(user_msg: str) -> bool:
+        msg_l = (user_msg or "").lower().strip()
+        neg_or_hesitation = (
+            "not ready", "don't want to finish", "dont want to finish", "not yet",
+            "change it", "that is wrong", "that's wrong", "thats wrong",
+            "not sure about that", "hold on", "wait,", "yes, but", "yeah, but",
+            "not quite", "doesn't feel right", "doesnt feel right", "actually no",
+        )
+        return any(p in msg_l for p in neg_or_hesitation)
+
     def _is_explicit_close_or_mirror(self, user_msg: str) -> Optional[str]:
+        if self._is_not_ready_or_correction(user_msg):
+            return None
         msg_l = (user_msg or "").lower().strip()
         if any(p in msg_l for p in ("wrap up", "wrap it up", "finish up", "we are done", "we're done", "that's all", "end session", "create my board", "ready for my board", "bas itna hi", "ho gaya")):
             return "close"
@@ -267,22 +295,10 @@ class HeroBrain:
         extra_line = f"{' | '.join(extra_parts)}\n" if extra_parts else ""
 
         board_now = self.memory.export_manifestation_dict()
-        goal_labels = [
-            ("user_name", "their name"),
-            ("pride_2026", "one thing from 2026 they are proud of or got through"),
-            ("pride_2027", "what they want to be proud of in 2027"),
-            ("movie_scene", "their everyday 2027 movie scene"),
-            ("character_name", "a nickname/character name for that 2027 version"),
-            ("grounding_story", "one past moment when they already showed this strength"),
-        ]
-        unexplored = [
-            desc for key, desc in goal_labels
-            if not board_now.get(key) and not any(key in r.lower() for r in ctx_mem["rejected_topics"])
-        ]
+        explored = [k for k in ("user_name", "pride_2026", "pride_2027", "movie_scene", "character_name", "grounding_story") if board_now.get(k)]
         ceremony_line = (
-            f"Unexplored ceremony themes (gently invite ONE when natural, especially after short replies like 'Yes'): {', '.join(unexplored)}"
-            if unexplored
-            else "All 6 gathering themes have come up — if the user is ready, move into the Mirror summary."
+            f"Journey awareness — explored so far: {', '.join(explored) if explored else 'just starting'}. "
+            "Follow their current thread first; only connect to a deeper reflection or future theme when a natural opening appears."
         )
 
         format_block = (
@@ -355,6 +371,7 @@ class HeroBrain:
         try:
             async with session.post(url, json=payload, headers={"Content-Type": "application/json"}, timeout=aiohttp.ClientTimeout(total=6.0)) as resp:
                 if resp.status != 200:
+                    _record_provider_cooldown("gemini", resp.status, resp.headers.get("Retry-After"))
                     raise RuntimeError(f"Gemini stream HTTP {resp.status}")
                 buf = ""
                 async for raw_chunk in resp.content.iter_any():
@@ -391,6 +408,7 @@ class HeroBrain:
         try:
             async with session.post(url, json=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=6.0)) as resp:
                 if resp.status != 200:
+                    _record_provider_cooldown("groq", resp.status, resp.headers.get("Retry-After"))
                     raise RuntimeError(f"Groq stream HTTP {resp.status}")
                 buf = ""
                 async for raw_chunk in resp.content.iter_any():
@@ -442,6 +460,7 @@ class HeroBrain:
         try:
             async with session.post(url, json=payload, headers={"Content-Type": "application/json"}, timeout=aiohttp.ClientTimeout(total=8.0)) as resp:
                 if resp.status != 200:
+                    _record_provider_cooldown("gemini", resp.status, resp.headers.get("Retry-After"))
                     self.model_metrics["failures"].append(f"gemini:http_{resp.status}")
                     return None
                 data = await resp.json()
@@ -483,6 +502,7 @@ class HeroBrain:
         try:
             async with session.post(url, json=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=7.5)) as resp:
                 if resp.status != 200:
+                    _record_provider_cooldown("groq", resp.status, resp.headers.get("Retry-After"))
                     self.model_metrics["failures"].append(f"groq:http_{resp.status}")
                     return None
                 data = await resp.json()
@@ -499,18 +519,25 @@ class HeroBrain:
         return None
 
     def _fallback_turn(self, user_msg: str, lang: str = "en") -> str:
-        """Non-interview English fallback when LLM providers fail (understands Hindi/Hinglish markers too)."""
-        msg_l = (user_msg or "").lower()
+        """Context-aware, non-repetitive English fallback when LLM providers are temporarily unavailable."""
+        msg_l = (user_msg or "").lower().strip()
         is_corr = any(m in msg_l for m in ("not what i meant", "misunderstood", "nahi mera matlab", "galat samjhe"))
-        is_rej = any(m in msg_l for m in ("don't want to talk", "skip", "leave that", "chhodo", "baat nahi karni"))
+        is_rej = any(m in msg_l for m in ("don't want to talk", "dont want to talk", "skip", "leave that", "chhodo", "baat nahi karni"))
         is_unc = any(m in msg_l for m in ("don't know", "dont know", "not sure", "pata nahi", "confused"))
         if is_corr:
-            return "Got it, thanks for clarifying. Go ahead."
+            return "Got it, thanks for clarifying. Tell us how you actually mean it."
         if is_rej:
-            return "Sure, we can leave that right there."
+            return "Sure, we can leave that right there and go wherever you'd like."
         if is_unc:
             return "You don't have to have it all figured out right now."
-        return "I'm listening — go on whenever you're ready."
+        if msg_l.endswith("?"):
+            return "That's a fair question — what part of it matters most to you right now?"
+        options = (
+            "We're right with you — keep going whenever you're ready.",
+            "That makes sense. Take your time with where this is going.",
+            "Got you — what else has been sitting on your mind about that?",
+        )
+        return options[self.turn_count % len(options)]
 
     def _extract_insights_sync(self, user_msg: str, turn_idx: int) -> None:
         """Deterministic non-blocking insight extraction (corrections, rejections, name, aspirations/scenes)."""
@@ -545,13 +572,19 @@ class HeroBrain:
                 "name the version", "call that version",
             )
         )
-        if not self.user_name and not is_nickname_prompt:
-            ext = self._extract_name(clean)
-            if ext:
-                self.memory.set_manifestation_insight("user_name", ext, turn_idx, clean, explicit=True, confidence=0.9)
+        asked_for_name = any(k in prev_hero for k in ("your name", "call you", "who am i"))
+        is_first_user_turn = sum(1 for h in self.history if h.get("speaker") == "user") <= 1
+        if not is_nickname_prompt:
+            ext = self._extract_name(clean, asked_for_name=asked_for_name, is_first_turn=is_first_user_turn)
+            if ext and (not self.user_name or "actually" in msg_l or "my name is" in msg_l or "mera naam" in msg_l):
+                self.memory.set_manifestation_insight("user_name", ext, turn_idx, clean, explicit=True, confidence=0.95)
                 self._sync_user_name_from_memory()
 
-        # 4. Contextual & keyword insight capture for Manifestation Board
+        # Questions are inquiries, not personal manifestation claims
+        if clean.endswith("?"):
+            return
+
+        # 4. Contextual & semantic insight capture for Manifestation Board
         if not self.memory.manifestation.get("character_name"):
             hero_sug = re.search(
                 r"(?:let's call (?:him|her|them)|we'll call (?:him|her|them)|call (?:him|her|them))\s+([A-Z][A-Za-z0-9\-']*(?:\s+[A-Z][A-Za-z0-9\-']*){0,2})",
@@ -560,26 +593,63 @@ class HeroBrain:
             if hero_sug and not any(w in msg_l for w in ("skip", "don't want", "dont want", "no", "not that")):
                 self.memory.set_manifestation_insight("character_name", hero_sug.group(1).strip(" .,\""), turn_idx, clean, explicit=False, confidence=0.85)
 
+        user_nick = re.search(r"(?:let's|let us|we can)?\s*call (?:me|him|her|it)\s+[\"']?([A-Z][A-Za-z0-9\-']*(?:\s+[A-Z][A-Za-z0-9\-']*){0,2})[\"']?", clean, re.IGNORECASE)
+        if user_nick and not any(w in msg_l for w in ("skip", "don't want", "dont want")):
+            self.memory.set_manifestation_insight("character_name", user_nick.group(1).strip(" .!\"'"), turn_idx, clean, explicit=True, confidence=0.9)
+
         if is_nickname_prompt and len(clean.split()) <= 10:
             nick_m = re.search(r"(?:call (?:me|him|her)|name (?:him|her|it)|maybe)\s+[\"']?([A-Za-z0-9\-\s]{2,35})[\"']?", clean, re.IGNORECASE)
             nick_val = (nick_m.group(1) if nick_m else clean).strip(" .!\"'")
             if nick_val and not any(w in nick_val.lower() for w in ("skip", "don't want", "dont want", "no nickname")):
                 self.memory.set_manifestation_insight("character_name", nick_val, turn_idx, clean, explicit=True, confidence=0.9)
 
-        if any(k in msg_l for k in ("2026", "last year", "iss saal", "started my", "launched", "managed", "built", "survived", "ran a")):
+        # Semantic filters: distinguish hypothetical, third-person, sarcasm, negative preference, and today-only wishes
+        is_neg_pref = any(p in msg_l for p in ("do not want", "don't want", "dont want", "never want", "not want to", "nahi chahiye"))
+        if is_neg_pref:
+            self.memory.add_narrative_note("negative_preference", clean, turn_idx, clean, explicit=True, confidence=0.9)
+
+        is_hypothetical = bool(re.search(r"\b(if i |if we |if only |suppose |would buy|would be nice|i'd buy|i would buy|million|billion)\b", msg_l))
+        is_third_person_only = bool(re.match(r"^\s*(?:my|our)\s+(?:sister|brother|friend|mom|mother|dad|father|partner|boss|colleague|cousin)\b", msg_l)) and not re.search(r"\b(i want|i hope|i'd love|i plan|my goal)\b", msg_l)
+        is_sarcasm = any(p in msg_l for p in ("yeah sure", "totally my greatest", "best day ever")) and any(
+            n in msg_l for n in ("fail", "failed", "worst", "broke", "fired", "disaster", "terrible")
+        )
+
+        is_failure_only = (
+            any(p in msg_l for p in ("failed", "failure", "messed up", "regret"))
+            and not any(p in msg_l for p in ("proud", "overcame", "learned", "recovered", "got through", "survived"))
+        ) or is_sarcasm
+        if is_failure_only:
+            self.memory.add_narrative_note("challenge", clean, turn_idx, clean, explicit=True, confidence=0.85)
+
+        if not is_failure_only and not is_hypothetical and not is_third_person_only and any(
+            k in msg_l for k in ("2026", "last year", "iss saal", "started my", "launched", "managed", "built", "survived", "ran a")
+        ):
             if not self.memory.manifestation.get("pride_2026"):
                 self.memory.set_manifestation_insight("pride_2026", clean, turn_idx, clean, explicit=False, confidence=0.8)
 
-        if any(k in msg_l for k in ("2027", "next year", "want to ", "i want ", "hope to", "chahiye", "retainer", "calmer", "peaceful")):
+        is_short_term_today = any(p in msg_l for p in ("today", "right now", "abhi", "aaj")) and not any(
+            p in msg_l for p in ("2027", "next year", "future")
+        )
+        if not is_neg_pref and not is_short_term_today and not is_hypothetical and not is_third_person_only and not is_sarcasm and any(
+            k in msg_l for k in ("2027", "next year", "want to ", "i want ", "hope to", "chahiye", "retainer", "calmer", "peaceful")
+        ):
             self.memory.set_manifestation_insight("pride_2027", clean, turn_idx, clean, explicit=False, confidence=0.8)
 
-        if any(k in prev_hero for k in ("scene", "normal day", "normal tuesday", "picture")) or any(
-            k in msg_l for k in ("morning", "evening", "balcony", "coffee", "tea", "studio", "walk", "subah", "laptop", "friday", "saturday", "garage", "couch")
+        is_ordinary_past_event = bool(re.search(r"\b(had|went|ate|drank|this morning|yesterday)\b", msg_l)) and not any(
+            k in msg_l for k in ("2027", "next year", "future", "imagine", "picture")
+        )
+        asks_scene = any(k in prev_hero for k in ("scene", "normal day", "normal tuesday", "picture"))
+        if not is_ordinary_past_event and not is_hypothetical and not is_third_person_only and not user_nick and (
+            asks_scene
+            or (
+                any(k in msg_l for k in ("2027", "next year", "future", "imagine"))
+                and any(k in msg_l for k in ("morning", "evening", "balcony", "coffee", "tea", "studio", "walk", "subah", "laptop", "friday", "saturday", "garage", "couch"))
+            )
         ):
             if not is_nickname_prompt and len(clean.split()) >= 5:
                 self.memory.set_manifestation_insight("movie_scene", clean, turn_idx, clean, explicit=False, confidence=0.8)
 
-        if (
+        if not is_hypothetical and not is_third_person_only and (
             any(k in prev_hero for k in ("in the past", "already showed", "already been", "moment from your past", "carve out"))
             or any(k in msg_l for k in ("college", "in school", "back in", "years ago", "earlier", "pehle"))
         ) and len(clean.split()) >= 6:
@@ -589,11 +659,53 @@ class HeroBrain:
         if len(clean.split()) >= 6:
             self.memory.add_narrative_note("user_story", clean, turn_idx, clean, explicit=True, confidence=0.85)
 
+    async def _run_llm_semantic_extraction_async(self, user_msg: str, turn_idx: int) -> None:
+        """Use lightweight async LLM JSON classification for ambiguous statements without blocking speech."""
+        if not aiohttp or not GROQ_API_KEY or not _is_provider_available("groq"):
+            return
+        if len((user_msg or "").split()) < 6 or user_msg.strip().endswith("?"):
+            return
+        prompt = (
+            "Classify this user utterance for a 2027 reflection board. Return strict JSON:\n"
+            '{"valid_for_user": true/false, "category": "pride_2026|pride_2027|movie_scene|grounding_story|none", "summary": "..."}\n'
+            "Set valid_for_user=false for hypotheticals, jokes/sarcasm, negative preferences ('I do not want'), third-person stories ('my sister wants'), or ordinary today events.\n"
+            f'Utterance: "{user_msg}"'
+        )
+        try:
+            async with aiohttp.ClientSession() as session:
+                async with session.post(
+                    "https://api.groq.com/openai/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"},
+                    json={
+                        "model": GROQ_LLM_MODEL,
+                        "temperature": 0.0,
+                        "max_tokens": 120,
+                        "response_format": {"type": "json_object"},
+                        "messages": [{"role": "user", "content": prompt}],
+                    },
+                    timeout=aiohttp.ClientTimeout(total=3.0),
+                ) as resp:
+                    if resp.status != 200:
+                        return
+                    data = await resp.json()
+                    obj = json.loads(data["choices"][0]["message"]["content"])
+                    if not obj.get("valid_for_user"):
+                        return
+                    cat = obj.get("category")
+                    val = (obj.get("summary") or "").strip()
+                    if cat in ("pride_2026", "pride_2027", "movie_scene", "grounding_story") and val:
+                        async with self._get_lock():
+                            if not self.memory.manifestation.get(cat):
+                                self.memory.set_manifestation_insight(cat, val, turn_idx, user_msg, explicit=False, confidence=0.8)
+        except Exception:
+            pass
+
     async def _run_background_extraction_async(self, user_msg: str, turn_idx: int) -> None:
         """Execute insight extraction asynchronously under a lock so it never blocks streaming or corrupts state."""
         try:
             async with self._get_lock():
                 self._extract_insights_sync(user_msg, turn_idx)
+            await self._run_llm_semantic_extraction_async(user_msg, turn_idx)
         except Exception:
             pass
 
@@ -723,6 +835,8 @@ class HeroBrain:
     def _query_llm_sync(self, user_msg: str, emotion_meta: Dict[str, Any], prosody_meta: Dict[str, Any]) -> Tuple[Optional[str], str]:
         order = [self.primary_provider] + [p for p in ("gemini", "groq") if p != self.primary_provider]
         for idx, prov in enumerate(order):
+            if not _is_provider_available(prov):
+                continue
             if prov == "gemini" and GEMINI_API_KEY:
                 res = self.call_gemini_llm(user_msg, emotion_meta, prosody_meta)
                 if res:
@@ -740,6 +854,8 @@ class HeroBrain:
     async def _query_llm_async(self, user_msg: str, emotion_meta: Dict[str, Any], prosody_meta: Dict[str, Any], http_session: Any = None) -> Tuple[Optional[str], str]:
         order = [self.primary_provider] + [p for p in ("gemini", "groq") if p != self.primary_provider]
         for idx, prov in enumerate(order):
+            if not _is_provider_available(prov):
+                continue
             if prov == "gemini" and GEMINI_API_KEY:
                 res = await self.call_gemini_llm_async(user_msg, emotion_meta, prosody_meta, http_session=http_session)
                 if res:
@@ -755,6 +871,8 @@ class HeroBrain:
         return None, "fallback"
 
     def _handle_mirror_or_close(self, user_msg_clean: str, llm_reply: Optional[str], src: str) -> Optional[Tuple[str, str]]:
+        if self._is_not_ready_or_correction(user_msg_clean):
+            return None
         intent = self._is_explicit_close_or_mirror(user_msg_clean)
         prev_hero = next((h["text"].lower() for h in reversed(self.history[:-1]) if h.get("speaker") == "hero"), "")
         hero_already_mirrored = any(
@@ -783,9 +901,7 @@ class HeroBrain:
                         return processed, src
                 return self._build_mirror_summary(), "ceremonial"
             self.mirror_turns += 1
-            affirm_words = {"yes", "yeah", "yep", "true", "haan", "ha", "ji", "done", "finish", "ready"}
-            tokens = set(re.findall(r"\b[a-z]+\b", user_msg_clean.lower()))
-            if (tokens & affirm_words) or intent == "close" or self.mirror_turns >= 2:
+            if (tokens & affirm_words) or intent == "close":
                 self.phase = "DONE"
                 self.is_finished = True
                 return CEREMONIAL_CLOSE_STATEMENT, "ceremonial"
@@ -880,7 +996,7 @@ class HeroBrain:
         used_src = "fallback"
 
         for idx, prov in enumerate(order):
-            if (prov == "gemini" and not GEMINI_API_KEY) or (prov == "groq" and not GROQ_API_KEY) or aiohttp is None:
+            if not _is_provider_available(prov) or (prov == "gemini" and not GEMINI_API_KEY) or (prov == "groq" and not GROQ_API_KEY) or aiohttp is None:
                 continue
             try:
                 gen = (

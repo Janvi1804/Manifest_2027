@@ -43,9 +43,9 @@ async def create_miro_manifestation_board(
         raise ValueError("MIRO_ACCESS_TOKEN is missing.")
 
     user_name = (board_data.get("user_name") or "Friend").strip()
-    char_name = (board_data.get("character_name") or "The 2027 Sovereign").strip()
-    p26 = (board_data.get("pride_2026") or "Resilience & quiet courage").strip()
-    p27 = (board_data.get("pride_2027") or "Full creative sovereignty").strip()
+    char_name = (board_data.get("character_name") or "2027 Chapter (Unassigned)").strip()
+    p26 = (board_data.get("pride_2026") or "Still unfolding in reflection").strip()
+    p27 = (board_data.get("pride_2027") or "Still unfolding in reflection").strip()
     scene = (board_data.get("movie_scene") or "").strip()
     grounding = (board_data.get("grounding_story") or "").strip()
     quote = (board_data.get("personal_quote") or f"{user_name}, what you seek in 2027 is already alive within you.").strip()
