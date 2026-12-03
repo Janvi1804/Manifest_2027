@@ -23,6 +23,9 @@ const STAGE_NAMES: Record<number, string> = {
 
 const STAGE_FRIENDLY_LABELS: Record<string, string> = {
   OPEN: "Welcome",
+  CONVERSATION: "Conversation",
+  REFLECTION: "2026 Reflection",
+  VISION: "2027 Vision",
   PRIDE_2026: "2026 Reflection",
   PRIDE_2027: "2027 Vision",
   MOVIE_SCENE_AND_CHARACTER: "Your Scene",
@@ -698,9 +701,9 @@ export default function MirrorChamber() {
       if (skipAudio) {
         showHeroMessage();
       } else {
-        // playSpeech fires this the moment audio.onplay happens (with its own
-        // onerror/catch fallback), so the text bubble appears in sync with
-        // the voice instead of 2-4s ahead of it.
+        // Reveal Hero's text bubble immediately if TTS is interrupted or skipped,
+        // while still syncing audio playback cleanly.
+        showHeroMessage();
         playSpeechRef.current(
           data.hero_response,
           showHeroMessage,
@@ -961,6 +964,8 @@ export default function MirrorChamber() {
           if (err instanceof Error && err.name === "AbortError" && !timedOut) {
             if (currentTurnAbortControllerRef.current === controller) {
               isTurnInFlightRef.current = false;
+              setTurnError("Turn was interrupted before Hero could reply — tap retry or speak again.");
+              updateStatus("Interrupted — ready to continue", "amber");
             }
             return;
           }
