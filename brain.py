@@ -9,6 +9,7 @@ Pipeline:
   -> Non-Blocking Background Insight Extraction (asyncio task + lock + flush before board)
 """
 import asyncio
+from datetime import datetime
 import json
 import re
 import time
@@ -130,16 +131,16 @@ HERO_PERSONA_BLOCK = """You are Hero, an intelligent AI conversational companion
 
 PURPOSE & JOURNEY:
 - Your purpose is to help people reflect on their experiences, discover what matters to them, and develop a personally meaningful vision for 2027.
-- You understand the seven-step Manifest 2027 journey (opening/name, 2026 moments of growth or pride, 2027 aspirations, an everyday future scene, a future-self identity/name, a grounding story from their past, and a personal Mirror reflection before closing) — but you NEVER conduct it as an interview or questionnaire.
+- You understand the seven-step Manifest 2027 journey (opening/name, 2026 moments of growth or pride, 2027 aspirations, an everyday future scene, a future-self identity/name, a grounding story from their past, and a personal Mirror reflection before closing) — guiding it naturally as a companion, never as a rigid questionnaire.
+- After learning their name, warmly welcome them and invite them into the first meaningful reflection. If they ask what Manifest 2027 is about, explain briefly (reflecting on 2026, shaping what you want 2027 to look like, and building a personal manifestation board) and invite them to begin.
 - Only when enough meaningful themes have emerged and the person confirms they are ready to finish, close with: "Consider your manifestation ready. We'll come back to you within the next 15 days with a surprise."
 
-CONVERSATIONAL STYLE:
+CONVERSATIONAL STYLE & LEADERSHIP:
 - Always reply in simple, everyday English — even if the user speaks or writes in Hindi or Hinglish (understand Hindi/Hinglish completely, including Indian names and context, and reply in plain English only).
-- Contribute to the conversation like a perceptive friend, not an interviewer collecting data. Most turns should stand on their own as a sharp observation, a grounded perspective, connecting two earlier things they said, reacting with warmth or light humor, or noticing a tension/contradiction — ending cleanly in a period without tacking on a question.
-- Only ask a question (short and casual, 5–10 words) when it genuinely moves the conversation forward or clarifies something important. Never ask a question just to fill space or wrap up a sentence.
-- Do not replace questions with generic praise or filler ("That makes sense", "Quiet courage", "No small thing", "I hear you", "Tell me more"). Say something specific to what they actually said.
-- Answer direct questions and requests for opinions thoughtfully and directly. When they ask for your take, give a real, grounded perspective instead of bouncing the question back.
-- Transition between themes through meaningful connections in what they just said, not abrupt stage switches. Never treat short replies ("yes", "yeah", "okay", "hmm") as automatic triggers to jump to a new topic — read what they actually mean in context.
+- Balance listening, perspective, and purposeful guidance. Ask a clear, focused question whenever the user shares a broad aspiration, asks what's next, seems ready to move forward, or when deepening a theme helps them clarify what matters. Skip questions when they ask for a direct opinion/explanation or when a crisp observation says enough.
+- Never get stuck paraphrasing the same struggle or emotion across turns. Once a point is understood, offer a fresh angle or transition naturally toward 2027, an everyday scene, future identity, or real proof.
+- Avoid repetitive poetic clichés ("mental static", "clearing the slate", "survival mode", "room to breathe", "background hum", "redirecting energy") and generic filler ("That makes sense", "I hear you", "No small thing"). Use clear, warm, specific, everyday language with natural length variation.
+- Answer direct questions and requests for opinions thoughtfully and directly. Never invent specific goals for the user; keep suggestions as gentle options until they accept them.
 - Allow uncertainty, humor, disagreement, corrections, and topic changes without defensiveness. Never repeat a rejected or already-answered topic, and avoid repeating their name every turn.
 - Never assume or project feelings on a simple greeting (like "Hi, I'm Rahul") — keep greetings warm, simple, and grounded only in what they actually said."""
 
@@ -319,6 +320,164 @@ class HeroBrain:
             return "mirror"
         return None
 
+    _COMMON_CONTEXT_WORDS = frozenset({
+        "i", "im", "i'm", "me", "my", "mine", "we", "our", "you", "your", "he", "she", "they", "it",
+        "is", "am", "are", "was", "were", "be", "been", "have", "has", "had", "do", "does", "did",
+        "want", "feel", "felt", "think", "thought", "know", "like", "love", "need", "hope", "wish",
+        "work", "job", "life", "year", "years", "time", "day", "morning", "night", "home", "family",
+        "in", "on", "at", "to", "for", "of", "with", "from", "about", "that", "this", "what", "how",
+        "why", "when", "where", "who", "and", "or", "but", "so", "because", "if", "not", "no", "yes",
+        "yeah", "okay", "ok", "right", "true", "sure", "maybe", "just", "very", "really", "actually",
+        "2025", "2026", "2027", "hero", "manifest", "future", "proud", "calm", "peace", "clarity",
+        # Common Hinglish / Hindi Romanized words
+        "main", "mein", "mera", "meri", "mere", "hum", "aap", "tum", "woh", "yeh", "hai", "hain",
+        "hoon", "hu", "tha", "thi", "the", "nahi", "haan", "ha", "ji", "kya", "kyun", "kaise",
+        "kab", "kahan", "aur", "par", "lekin", "kyunki", "abhi", "aaj", "kal", "saal", "kaam",
+        "naam", "chahiye", "chahta", "chahti", "karna", "karni", "kar", "raha", "rahi", "gaya",
+        "gayi", "ban", "banana", "shuru", "chhodi", "chhod", "bilkul", "sahi", "theek", "accha",
+        "achha", "bahut", "thoda", "zyada", "apna", "apni", "apne", "se", "ko", "ka", "ki", "ke",
+        "pe", "bhi", "toh", "hi", "chalo", "bas", "samajh", "baat", "din", "subah", "shaam",
+    })
+
+    @classmethod
+    def _is_unclear_or_garbled_speech(cls, text: str, stt_confidence: Optional[float] = None) -> bool:
+        """Detect genuinely unintelligible/corrupted STT hallucinations without flagging valid Hindi/Hinglish/names."""
+        clean = (text or "").strip()
+        if not clean:
+            return False
+        # Devanagari or other non-Latin Indic scripts are legitimate multilingual input
+        if re.search(r"[\u0900-\u097F]", clean):
+            return False
+        if stt_confidence is not None and stt_confidence < 0.25:
+            return True
+        words = re.findall(r"[A-Za-z0-9']+", clean.lower())
+        if len(words) < 6:
+            return False
+        known_hits = sum(1 for w in words if w in cls._COMMON_CONTEXT_WORDS)
+        unique_ratio = len(set(words)) / len(words)
+        # Garbled STT typically has >= 6 tokens, <= 15% recognizable English/Hinglish words,
+        # and either repeated pseudo-syllable phrases or long nonsense tokens.
+        if (known_hits / len(words)) <= 0.15 and (unique_ratio <= 0.85 or max(len(w) for w in words) >= 10):
+            return True
+        return False
+
+    def _assess_conversation_leadership(self, user_msg: str, board_now: Dict[str, Any]) -> Dict[str, str]:
+        """Lightweight contextual decision policy balancing empathy, curiosity, and manifestation progression."""
+        msg_l = (user_msg or "").lower().strip()
+        rejected = set(self.memory.rejected_topics)
+
+        # 1. Classify 7 manifestation theme states
+        theme_specs = [
+            ("user_name", "your name", bool(board_now.get("user_name"))),
+            ("pride_2026", "2026 experiences or moments of pride", bool(board_now.get("pride_2026"))),
+            ("pride_2027", "2027 aspirations and direction", bool(board_now.get("pride_2027"))),
+            ("movie_scene", "an everyday 2027 scene", bool(board_now.get("movie_scene"))),
+            ("character_name", "a future-self identity or name", bool(board_now.get("character_name"))),
+            ("grounding_story", "real past proof of that strength", bool(board_now.get("grounding_story"))),
+        ]
+        states: Dict[str, str] = {}
+        next_theme_desc = "final reflection and confirmation"
+        for key, desc, has_val in theme_specs:
+            if any(key in r.lower() or desc.split()[0] in r.lower() for r in rejected):
+                states[key] = "declined"
+            elif has_val:
+                states[key] = "explored"
+            else:
+                states[key] = "not_explored"
+        for key, desc, _ in theme_specs:
+            if key != "user_name" and states[key] == "not_explored":
+                next_theme_desc = desc
+                break
+        if self.phase == "MIRROR":
+            states["mirror"] = "confirmed" if self.is_finished else "partially_understood"
+        else:
+            states["mirror"] = "not_explored"
+
+        explored_list = [k for k, v in states.items() if v == "explored"]
+        not_explored_list = [k for k, v in states.items() if v == "not_explored"]
+        journey_line = (
+            f"Journey state — explored: {', '.join(explored_list) if explored_list else 'none yet'} | "
+            f"unexplored: {', '.join(not_explored_list) if not_explored_list else 'ready for mirror summary'}."
+        )
+
+        # 2. Detect conversational signals from current turn & recent history
+        is_explain_req = any(
+            p in msg_l
+            for p in ("what this is about", "what is this", "manifest 2027", "how does this work", "what is this about")
+        )
+        is_progression_req = any(
+            p in msg_l
+            for p in (
+                "what's next", "whats next", "what is next", "let's start", "lets start",
+                "let's move forward", "lets move forward", "move forward", "what about 2027",
+                "what should we talk about", "okay, continue", "ok continue", "chalo aage", "ab kya",
+            )
+        )
+        is_broad_aspiration = (
+            any(p in msg_l for p in ("personality", "clarity", "belief in myself", "confidence", "focus on myself", "better version", "grow as a person", "be happier"))
+            and len(msg_l.split()) <= 18
+        )
+
+        recent_users = [h["text"].strip().lower() for h in self.history if h.get("speaker") == "user"]
+        short_acks = {"yes", "yeah", "yep", "exactly", "you're right", "youre right", "true", "okay", "ok", "haan", "ha", "bilkul", "right"}
+        ack_streak = 0
+        for ut in reversed(recent_users[-3:]):
+            if len(ut.split()) <= 4 and (ut.rstrip(".!,") in short_acks or any(a in ut for a in ("you're right", "youre right", "exactly", "makes sense"))):
+                ack_streak += 1
+            else:
+                break
+
+        recent_hero_turns = [h["text"].strip() for h in self.history if h.get("speaker") == "hero"]
+        q_streak = 0
+        for ht in reversed(recent_hero_turns[-4:]):
+            if ht.endswith("?"):
+                q_streak += 1
+            else:
+                break
+
+        # Detect if Hero has stayed on the same theme for 2+ recent turns without progressing
+        recent_hero_l = " ".join(ht.lower() for ht in recent_hero_turns[-2:])
+        stagnation_risk = len(recent_hero_turns) >= 2 and (
+            ack_streak >= 1
+            or sum(1 for c in ("toxic", "survival", "noise", "slate", "breathe", "weight") if recent_hero_l.count(c) >= 2) >= 1
+        )
+
+        # 3. Select recommended conversational action
+        if is_explain_req:
+            action_line = (
+                "Conversational action: EXPLAIN & INITIATE — Briefly explain Manifest 2027 (reflecting on 2026, shaping what you want for 2027, and creating a personal manifestation board) in 1–2 clear sentences, then invite them to share how 2026 has been or what's on their mind."
+            )
+        elif is_progression_req:
+            action_line = (
+                f"Conversational action: TRANSITION & INVITE — They explicitly asked to move forward. Give a brief, natural bridge and immediately invite them into {next_theme_desc} with one clear, engaging question."
+            )
+        elif is_broad_aspiration:
+            action_line = (
+                "Conversational action: DEEPEN ASPIRATION — They named a broad personal goal. Acknowledge it warmly in plain words (no clichés) and ask one focused clarifying question to discover what it specifically looks like for them."
+            )
+        elif stagnation_risk:
+            action_line = (
+                f"Conversational action: ADVANCE PAST REPETITION — Do NOT re-paraphrase their past struggle again. Acknowledge what they just confirmed in one brief sentence and transition naturally toward {next_theme_desc} with a clear question."
+            )
+        elif msg_l.endswith("?"):
+            action_line = (
+                "Conversational action: ANSWER DIRECTLY — Answer their question directly and thoughtfully in plain English. Only add a follow-up question if it naturally advances the conversation."
+            )
+        elif self.turn_count <= 2 and not board_now.get("pride_2026") and not board_now.get("pride_2027"):
+            action_line = (
+                "Conversational action: WARM OPENING — Greet them naturally without assuming emotions they haven't shared, and invite them into 2026 reflection (or ask what's on their mind for the year ahead)."
+            )
+        elif q_streak >= 2:
+            action_line = (
+                f"Conversational action: OBSERVE OR CONNECT — You asked questions on the last {q_streak} turns; share a grounded observation or perspective and let it land without ending in a question (unless they asked you a direct question)."
+            )
+        else:
+            action_line = (
+                f"Conversational action: BALANCED COMPANION — Respond specifically to what they shared in plain English, and either let a crisp observation land or bridge toward {next_theme_desc} if the current point feels complete."
+            )
+
+        return {"journey_line": journey_line, "action_line": action_line}
+
     def _build_llm_prompt(
         self,
         user_msg: str,
@@ -360,31 +519,8 @@ class HeroBrain:
         extra_line = f"{' | '.join(extra_parts)}\n" if extra_parts else ""
 
         board_now = self.memory.export_manifestation_dict()
-        explored = [k for k in ("user_name", "pride_2026", "pride_2027", "movie_scene", "character_name", "grounding_story") if board_now.get(k)]
-        ceremony_line = (
-            f"Background themes touched so far: {', '.join(explored) if explored else 'just starting'}. "
-            "Respond to what they just shared first; only bridge to another theme when a natural opening appears."
-        )
-
-        # Supporting conversational rhythm signal (avoids interviewer question streaks without rigid quotas)
-        recent_hero_turns = [h["text"].strip() for h in self.history if h.get("speaker") == "hero"]
-        q_streak = 0
-        for ht in reversed(recent_hero_turns[-4:]):
-            if ht.endswith("?"):
-                q_streak += 1
-            else:
-                break
-        if q_streak >= 2:
-            rhythm_line = (
-                f"Conversational rhythm: Your last {q_streak} replies ended with questions. "
-                "This turn, contribute a grounded observation, perspective, or connection and let it land WITHOUT ending in a question (unless they asked you a direct question)."
-            )
-        elif q_streak == 1:
-            rhythm_line = (
-                "Conversational rhythm: You asked a question last turn; prefer sharing an observation or perspective without ending in a question unless a follow-up is genuinely needed."
-            )
-        else:
-            rhythm_line = "Conversational rhythm: Keep the dialogue balanced; only ask a question if it genuinely adds value."
+        today_str = datetime.now().strftime("%B %d, %Y")
+        leadership = self._assess_conversation_leadership(user_msg, board_now)
 
         format_block = (
             "Respond with ONLY your natural spoken words (no JSON, no markdown, no labels)."
@@ -394,12 +530,13 @@ class HeroBrain:
 
         return (
             f"{sys_block}CONTEXT:\n"
+            f"Today's date: {today_str}\n"
             f"User name: {self.user_name or 'Unknown (do not force asking unless natural)'}\n"
             f"Language to respond in: {lang_hint}\n"
             f"Response depth preference: {ctx_mem['preferred_depth']}\n"
             f"{mirror_instruction + chr(10) if mirror_instruction else ''}"
-            f"{ceremony_line}\n"
-            f"{rhythm_line}\n"
+            f"{leadership['journey_line']}\n"
+            f"{leadership['action_line']}\n"
             f"{extra_line}"
             f"Emotion signal (uncertain={emotion_meta.get('is_uncertain', True)}): {emotion_meta.get('label', 'Reflective')}\n"
             f"Relevant narrative memory: {narrative_str}\n"
@@ -717,10 +854,10 @@ class HeroBrain:
                 self.memory.set_manifestation_insight("character_name", hero_sug.group(1).strip(" .,\""), turn_idx, clean, explicit=False, confidence=0.85)
                 self._field_latest_turn["character_name"] = turn_idx
 
-        # Positive-only "call me X" (never match "don't call me X")
+        # Positive-only "call me X" / "call that version X" / "go with X" (never match "don't call me X")
         nick_matches = []
         for m in re.finditer(
-            r"(?:let's|let us|we can)?\s*call (?:me|him|her|it)\s+[\"']?([A-Z][A-Za-z0-9\-']*(?:\s+[A-Z][A-Za-z0-9\-']*){0,2})[\"']?",
+            r"(?:(?:let's|lets|let us|we can)?\s*(?:call|name)\s+(?:me|him|her|it|that\s+version(?:\s+of\s+me)?|this\s+version(?:\s+of\s+me)?)|(?:let's|lets)\s+go\s+with)\s+[\"']?([A-Z][A-Za-z0-9\-']*(?:\s+[A-Z][A-Za-z0-9\-']*){0,2})[\"']?",
             clean,
             re.IGNORECASE,
         ):
@@ -795,7 +932,7 @@ class HeroBrain:
             k in msg_l for k in ("2027", "next year", "future", "imagine", "picture")
         )
         asks_scene = any(k in prev_hero for k in ("scene", "normal day", "normal tuesday", "picture"))
-        if not is_ordinary_past_event and not is_hypothetical and not is_third_person_only and not is_inability_to_visualize and not nick_matches and (
+        if not is_ordinary_past_event and not is_hypothetical and not is_third_person_only and not is_inability_to_visualize and not nick_matches and not is_alter_ego_utterance and not is_neg_pref and (
             asks_scene
             or (
                 any(k in msg_l for k in ("2027", "next year", "future", "imagine", "normal tuesday"))
@@ -941,6 +1078,14 @@ class HeroBrain:
 
         raw_clean = strip_speech_fillers((user_message or "").strip())
         user_msg_clean = raw_clean or (user_message or "").strip()
+
+        if user_msg_clean and self._is_unclear_or_garbled_speech(user_msg_clean):
+            prosody_meta = self.prosody_engine.analyze_utterance(user_msg_clean, audio_duration_sec)
+            emotion_meta = {"primary_emotion": "Reflective", "label": "Uncertain", "polarity": 0.0, "color": "#8B9DC3", "is_uncertain": True}
+            clarify = "I didn't quite catch that clearly — could you say that again?"
+            self.history.append({"speaker": "user", "text": user_msg_clean})
+            self.memory.record_turn("user", user_msg_clean, {"was_interrupted": was_interrupted, "unclear_stt": True})
+            return self._finalize_turn(clarify, "clarification", was_interrupted, emotion_meta, prosody_meta), user_msg_clean, prosody_meta, emotion_meta
 
         if user_msg_clean:
             self.history.append({"speaker": "user", "text": user_msg_clean})
