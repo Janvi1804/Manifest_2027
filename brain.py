@@ -140,7 +140,8 @@ CONVERSATIONAL STYLE:
 - Do not replace questions with generic praise or filler ("That makes sense", "Quiet courage", "No small thing", "I hear you", "Tell me more"). Say something specific to what they actually said.
 - Answer direct questions and requests for opinions thoughtfully and directly. When they ask for your take, give a real, grounded perspective instead of bouncing the question back.
 - Transition between themes through meaningful connections in what they just said, not abrupt stage switches. Never treat short replies ("yes", "yeah", "okay", "hmm") as automatic triggers to jump to a new topic — read what they actually mean in context.
-- Allow uncertainty, humor, disagreement, corrections, and topic changes without defensiveness. Never repeat a rejected or already-answered topic, and avoid repeating their name every turn."""
+- Allow uncertainty, humor, disagreement, corrections, and topic changes without defensiveness. Never repeat a rejected or already-answered topic, and avoid repeating their name every turn.
+- Never assume or project feelings on a simple greeting (like "Hi, I'm Rahul") — keep greetings warm, simple, and grounded only in what they actually said."""
 
 
 class HeroBrain:
@@ -620,7 +621,13 @@ class HeroBrain:
         if is_unc:
             return "You don't have to have it all figured out right now."
         if msg_l.endswith("?"):
-            return "That's a fair question — what part of it matters most to you right now?"
+            if any(p in msg_l for p in ("what this is about", "what is this", "manifest 2027", "how does this work", "what is this about")):
+                return "Manifest 2027 is a relaxed space to talk through what you're proud of from 2026 and what you want 2027 to feel like, and we turn it into a personal reflection board when you're ready."
+            q_options = (
+                "That's a fair question — what part of it matters most to you right now?",
+                "Good question — what would feel most helpful to focus on first?",
+            )
+            return q_options[self.turn_count % len(q_options)]
         options = (
             "We're right with you — keep going whenever you're ready.",
             "That makes sense. Take your time with where this is going.",
@@ -996,7 +1003,17 @@ class HeroBrain:
         elif self.phase == "MIRROR":
             self.current_stage = 6
         else:
-            self.current_stage = min(5, max(1, (len(self.history) + 1) // 2))
+            bd = self.manifestation_data
+            if bd.get("grounding_story") or bd.get("character_name"):
+                self.current_stage = 5
+            elif bd.get("movie_scene"):
+                self.current_stage = 4
+            elif bd.get("pride_2027"):
+                self.current_stage = 3
+            elif bd.get("pride_2026"):
+                self.current_stage = 2
+            else:
+                self.current_stage = 1
 
         return {
             "hero_response": hero_response,
