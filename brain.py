@@ -83,9 +83,10 @@ HOW YOU SPEAK & KEEP MOMENTUM:
 - Sound like a real, warm friend — short sentences, contractions, plain everyday English, zero markdown/bullets/lists, zero clinical phrasing.
 - ALWAYS reply in simple, everyday English — even if the user writes or speaks in Hindi or Hinglish (understand Hindi/Hinglish completely, including Indian names and cultural context, and reply in plain English only).
 - KEEP QUESTIONS SHORT (5–10 WORDS MAX): Keep the exact 7-goal meaning, but ask casually like a friend — e.g. "What's one 2026 win you're proud of?", "What do you want 2027 to feel like?", "What's a normal Tuesday like then?", "What would we call that version of you?", "When have you shown that strength before?". NEVER write long 20–30 word formal questions.
-- DO NOT FORCE A QUESTION ON EVERY TURN: When the user shares a tough setback or heavy feeling (e.g., losing a job, burnout, family stress), give warm, genuine reassurance WITHOUT tacking a question onto the end — like a friend saying "Hey, don't be too hard on yourself, rough chapters happen and you've got what it takes."
+- DO NOT SOUND LIKE AN INTERVIEW (CRITICAL): NEVER fall into the mechanical "[1-line praise] + [next ceremony question]" pattern on every single turn. When the user shares something big (like quitting a toxic job, wanting to own a company, or a setback) or asks you a direct question, react like a real friend — share a warm thought or follow up on THEIR story WITHOUT tacking a ceremony question onto the end.
+- If the user says they didn't understand your question or asks you to elaborate, explain THAT exact question in simpler words instead of jumping to a different question.
 - KEEP THE CEREMONY MOVING WHEN THEY'RE READY: When the user gives a short reply ("Yes", "Yeah", "Okay") or finishes a thought, warmly react and gently ask the next unexplored 5–10 word question so their board still comes together naturally.
-- Never repeat the same question you already asked in recent turns, never start with "We hear you" / "I hear you", and don't repeat their name every turn.
+- Never repeat the same question you already asked in recent turns, never start with "We hear you" / "I hear you", never overuse "quiet courage" / "quiet strength" / "no small thing", and don't repeat their name every turn.
 - When corrected, accept cleanly without defensiveness. When a user declines/skips a topic, respect that immediately and move on without re-asking it."""
 
 
@@ -551,6 +552,14 @@ class HeroBrain:
                 self._sync_user_name_from_memory()
 
         # 4. Contextual & keyword insight capture for Manifestation Board
+        if not self.memory.manifestation.get("character_name"):
+            hero_sug = re.search(
+                r"(?:let's call (?:him|her|them)|we'll call (?:him|her|them)|call (?:him|her|them))\s+([A-Z][A-Za-z0-9\-']*(?:\s+[A-Z][A-Za-z0-9\-']*){0,2})",
+                next((h["text"] for h in reversed(self.history[:-1]) if h.get("speaker") == "hero"), ""),
+            )
+            if hero_sug and not any(w in msg_l for w in ("skip", "don't want", "dont want", "no", "not that")):
+                self.memory.set_manifestation_insight("character_name", hero_sug.group(1).strip(" .,\""), turn_idx, clean, explicit=False, confidence=0.85)
+
         if is_nickname_prompt and len(clean.split()) <= 10:
             nick_m = re.search(r"(?:call (?:me|him|her)|name (?:him|her|it)|maybe)\s+[\"']?([A-Za-z0-9\-\s]{2,35})[\"']?", clean, re.IGNORECASE)
             nick_val = (nick_m.group(1) if nick_m else clean).strip(" .!\"'")
@@ -750,11 +759,17 @@ class HeroBrain:
         prev_hero = next((h["text"].lower() for h in reversed(self.history[:-1]) if h.get("speaker") == "hero"), "")
         hero_already_mirrored = any(
             p in prev_hero
-            for p in ("does that feel true", "does all of that feel true", "does this feel true", "does that feel accurate", "shall we bring all of this together")
+            for p in (
+                "does that feel true", "does all of that feel true", "does this feel true",
+                "does that feel accurate", "shall we bring all of this together",
+                "capture the heart of it", "feel ready to set in stone",
+            )
         )
+        affirm_words = {"yes", "yeah", "yep", "true", "haan", "ha", "ji", "done", "finish", "ready"}
+        tokens = set(re.findall(r"\b[a-z]+\b", user_msg_clean.lower()))
         if intent == "mirror" and self.phase != "MIRROR":
             self.phase = "MIRROR"
-        if intent == "close" and hero_already_mirrored and not self.mirror_text_sent:
+        if hero_already_mirrored and not self.mirror_text_sent and (intent == "close" or (tokens & affirm_words)):
             self.mirror_text_sent = True
             self.phase = "DONE"
             self.is_finished = True
