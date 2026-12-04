@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import VisionBoard from "@/components/VisionBoard";
 import type {
   CeremonyContext,
   ChatMessage,
@@ -10,32 +11,6 @@ import type {
   StatusColor,
   TurnApiResponse,
 } from "@/types/manifest";
-
-const STAGE_NAMES: Record<number, string> = {
-  1: "1. Welcome",
-  2: "2. 2026 Reflection",
-  3: "3. 2027 Vision",
-  4: "4. Your 2027 Scene",
-  5: "5. Real Proof",
-  6: "6. The Mirror",
-  7: "7. Manifestation Ready",
-};
-
-const STAGE_FRIENDLY_LABELS: Record<string, string> = {
-  OPEN: "Welcome",
-  CONVERSATION: "Conversation",
-  REFLECTION: "2026 Reflection",
-  VISION: "2027 Vision",
-  PRIDE_2026: "2026 Reflection",
-  PRIDE_2027: "2027 Vision",
-  MOVIE_SCENE_AND_CHARACTER: "Your Scene",
-  GROUNDING: "Real Proof",
-  MIRROR: "The Mirror",
-  CLOSE: "Ready",
-};
-
-const STAGE1_GREETING =
-  "Hey, I'm Hero! Think of this as a warm, cozy space to talk out loud about your 2027. Before we jump in, what should I call you?";
 
 // Generic domain vocabulary only, used to help pick the best speech-recognition alternative.
 // Do NOT add a specific person's name here — it biases transcription of every other user's name.
@@ -260,8 +235,7 @@ export default function MirrorChamber() {
   const pausedHeroAudioRef = useRef<HTMLAudioElement | null>(null);
   const sharedAudioElRef = useRef<HTMLAudioElement | null>(null);
   const audioSafetyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const preloadedGreetingBlobUrlRef = useRef<string | null>(null);
-  const isGreetingPreloadingRef = useRef(false);
+  const isMicUnavailableRef = useRef(false);
 
   const currentTurnAbortControllerRef = useRef<AbortController | null>(null);
   const whisperEnabledRef = useRef(false);
@@ -324,9 +298,20 @@ export default function MirrorChamber() {
   }, [activeTab]);
 
   const updateStatus = useCallback((text: string, color: StatusColor) => {
+    if (isMicUnavailableRef.current && text.startsWith("Hero is listening")) {
+      setStatusLabel("Microphone unavailable. You can keep chatting by text.");
+      setStatusColor("amber");
+      return;
+    }
     setStatusLabel(text);
     setStatusColor(color);
   }, []);
+
+  const continueByText = useCallback(() => {
+    isMicUnavailableRef.current = true;
+    setChatPlaceholder("Type a message...");
+    updateStatus("Microphone unavailable. You can keep chatting by text.", "amber");
+  }, [updateStatus]);
 
   const appendMessage = useCallback(
     (
@@ -466,27 +451,6 @@ export default function MirrorChamber() {
     }
   }, [stopRecognitionSafe]);
 
-  const preloadStage1Greeting = useCallback(async () => {
-    if (preloadedGreetingBlobUrlRef.current || isGreetingPreloadingRef.current)
-      return;
-    isGreetingPreloadingRef.current = true;
-    try {
-      const ttsUrl = `/api/tts?text=${encodeURIComponent(
-        STAGE1_GREETING
-      )}&voice=${encodeURIComponent(
-        selectedVoiceRef.current
-      )}&rate=${encodeURIComponent("+0%")}&pitch=${encodeURIComponent("+0Hz")}`;
-      const resp = await fetch(ttsUrl);
-      if (resp.ok) {
-        const blob = await resp.blob();
-        preloadedGreetingBlobUrlRef.current = URL.createObjectURL(blob);
-      }
-    } catch {
-    } finally {
-      isGreetingPreloadingRef.current = false;
-    }
-  }, []);
-
   const preloadFillers = useCallback(async () => {
     for (const url of fillerBlobUrlsRef.current) {
       try {
@@ -547,7 +511,6 @@ export default function MirrorChamber() {
       currentSessionIdRef.current = nextId;
       setSessionId(nextId);
     }
-    preloadStage1Greeting();
     fetch("/api/stt/status")
       .then((r) => r.json())
       .then((d) => {
@@ -560,11 +523,6 @@ export default function MirrorChamber() {
     return () => {
       stopAudio();
       stopWhisperStream();
-      if (preloadedGreetingBlobUrlRef.current) {
-        try {
-          URL.revokeObjectURL(preloadedGreetingBlobUrlRef.current);
-        } catch {}
-      }
       for (const url of fillerBlobUrlsRef.current) {
         try {
           URL.revokeObjectURL(url);
@@ -572,7 +530,7 @@ export default function MirrorChamber() {
       }
       fillerBlobUrlsRef.current = [];
     };
-  }, [preloadStage1Greeting, stopAudio, stopWhisperStream]);
+  }, [stopAudio, stopWhisperStream]);
 
   // Forward declarations via refs so mutual recursion between STT, playSpeech, sendTurn stays clean
   const initSpeechRecognitionRef = useRef<() => void>(() => {});
@@ -629,6 +587,7 @@ export default function MirrorChamber() {
     if (
       idleCheckinSentRef.current ||
       !isCallActiveRef.current ||
+      isMicUnavailableRef.current ||
       isMutedRef.current ||
       isHeroSpeakingRef.current ||
       isTurnInFlightRef.current ||
@@ -642,6 +601,7 @@ export default function MirrorChamber() {
         idleCheckinSentRef.current ||
         vadHasSpeechRef.current ||
         !isCallActiveRef.current ||
+        isMicUnavailableRef.current ||
         isMutedRef.current ||
         isHeroSpeakingRef.current ||
         isTurnInFlightRef.current ||
@@ -653,7 +613,7 @@ export default function MirrorChamber() {
       stopRecognitionSafe();
       const checkMsg =
         "Hey, are you still there? Take all the time you need.";
-      appendMessage("hero", checkMsg, false, STAGE_NAMES[currentStageRef.current]);
+      appendMessage("hero", checkMsg);
       playSpeechRef.current(checkMsg);
     }, 25000);
   }, [appendMessage, clearIdleCheckinTimer, stopRecognitionSafe]);
@@ -1166,6 +1126,7 @@ export default function MirrorChamber() {
   );
 
   const initWhisperVAD = useCallback(async (): Promise<boolean> => {
+    if (isMicUnavailableRef.current) return false;
     if (mediaStreamRef.current) return true;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -1198,13 +1159,20 @@ export default function MirrorChamber() {
       vadAudioCtxRef.current = ctx;
       return true;
     } catch (e) {
-      console.warn("Whisper mic fallback to WebSpeech:", e);
+      if (
+        !navigator.mediaDevices?.getUserMedia ||
+        (e instanceof DOMException && ["NotAllowedError", "NotFoundError", "SecurityError"].includes(e.name))
+      ) {
+        continueByText();
+        return false;
+      }
       whisperEnabledRef.current = false;
       return false;
     }
-  }, []);
+  }, [continueByText]);
 
   const initSpeechRecognition = useCallback(() => {
+    if (isMicUnavailableRef.current) return;
     const win = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognitionInstanceLike;
       webkitSpeechRecognition?: new () => SpeechRecognitionInstanceLike;
@@ -1213,10 +1181,7 @@ export default function MirrorChamber() {
       win.SpeechRecognition || win.webkitSpeechRecognition;
 
     if (!SpeechRecognition) {
-      updateStatus(
-        "Speech Recognition requires Chrome/Edge. (You can also type below)",
-        "amber"
-      );
+      continueByText();
       return;
     }
 
@@ -1352,13 +1317,9 @@ export default function MirrorChamber() {
     rec.onerror = (event: { error: string }) => {
       isRecognitionStartingRef.current = false;
       if (event.error === "no-speech" || event.error === "aborted") return;
-      if (event.error === "not-allowed") {
-        updateStatus(
-          "Microphone access blocked. Click lock icon in address bar to allow.",
-          "rose"
-        );
-        isCallActiveRef.current = false;
-        setIsCallActive(false);
+      if (["not-allowed", "service-not-allowed", "audio-capture"].includes(event.error)) {
+        isRecognitionRunningRef.current = false;
+        continueByText();
       }
     };
 
@@ -1367,6 +1328,7 @@ export default function MirrorChamber() {
       isRecognitionStartingRef.current = false;
       if (
         isCallActiveRef.current &&
+        !isMicUnavailableRef.current &&
         !isMutedRef.current &&
         !isHeroSpeakingRef.current &&
         !isTurnInFlightRef.current &&
@@ -1390,11 +1352,12 @@ export default function MirrorChamber() {
     };
 
     recognitionRef.current = rec;
-  }, [sendTurn, updateStatus]);
+  }, [continueByText, sendTurn, updateStatus]);
 
   const startWhisperListening = useCallback(async () => {
     if (
       !isCallActiveRef.current ||
+      isMicUnavailableRef.current ||
       isMutedRef.current ||
       isHeroSpeakingRef.current ||
       isTurnInFlightRef.current ||
@@ -1619,6 +1582,7 @@ export default function MirrorChamber() {
   const startRecognitionSafe = useCallback(() => {
     if (
       !isCallActiveRef.current ||
+      isMicUnavailableRef.current ||
       isMutedRef.current ||
       isHeroSpeakingRef.current ||
       isCeremonyFinishedRef.current
@@ -2045,12 +2009,15 @@ export default function MirrorChamber() {
     currentStageRef.current = 1;
     setCurrentStage(1);
     setActiveTab("call");
-    setBoardData({
+    const initialBoard = {
       user_name: activeCtx.user_name,
       pride_2026: activeCtx.pride2026,
       pride_2027: activeCtx.pride2027,
       character_name: activeCtx.characterNameIdea,
-    });
+    };
+    boardDataRef.current = initialBoard;
+    setBoardData(initialBoard);
+    messagesRef.current = [];
     setMessages([]);
     setShowWelcomeIntro(false);
     isCeremonyFinishedRef.current = false;
@@ -2065,25 +2032,8 @@ export default function MirrorChamber() {
     updateStatus("Connecting to Hero...", "purple");
     unlockSharedAudio();
 
-    if (whisperEnabledRef.current) {
-      await initWhisperVAD();
-    } else {
-      initSpeechRecognition();
-      startRecognitionSafe();
-    }
-
-    if (!initialMessage && !activeCtx.user_name && preloadedGreetingBlobUrlRef.current) {
-      playSpeech(
-        STAGE1_GREETING,
-        () => {
-          appendMessage("hero", STAGE1_GREETING, false, "OPEN");
-        },
-        null,
-        preloadedGreetingBlobUrlRef.current
-      );
-    } else {
-      await sendTurn(initialMessage || "", false, 0.0, Boolean(initialMessage));
-    }
+    // The greeting and typed turns can proceed while the browser handles mic access.
+    await sendTurn(initialMessage || "", false, 0.0, Boolean(initialMessage));
   };
 
   const pauseCall = () => {
@@ -2191,14 +2141,6 @@ export default function MirrorChamber() {
     const voice = newVoice || "en-US-AvaNeural";
     selectedVoiceRef.current = voice;
     setSelectedVoice(voice);
-    if (preloadedGreetingBlobUrlRef.current) {
-      try {
-        URL.revokeObjectURL(preloadedGreetingBlobUrlRef.current);
-      } catch {}
-      preloadedGreetingBlobUrlRef.current = null;
-    }
-    isGreetingPreloadingRef.current = false;
-    preloadStage1Greeting();
   };
 
   const handleSkip = () => {
@@ -2271,31 +2213,6 @@ export default function MirrorChamber() {
             <p className="text-[11px] text-slate-400 font-medium">
               Hero • Conscious Human Mirror
             </p>
-          </div>
-        </div>
-
-        {/* Stage Stepper (Center Pill) */}
-        <div className="hidden lg:flex items-center space-x-4 bg-slate-100/80 border border-slate-200/70 px-4 py-1.5 rounded-full text-xs shadow-inner">
-          <div className="flex items-center space-x-2 text-[11px]">
-            <span className="text-slate-500 font-medium">Step:</span>
-            <span className="text-purple-700 font-semibold tracking-tight">
-              {STAGE_NAMES[currentStage] || `Stage ${currentStage}`}
-            </span>
-          </div>
-          <div className="flex items-center space-x-1.5">
-            {Array.from({ length: 7 }).map((_, idx) =>
-              idx < currentStage ? (
-                <span
-                  key={idx}
-                  className="w-2 h-2 rounded-full bg-purple-600 ring-2 ring-purple-400/30"
-                />
-              ) : (
-                <span
-                  key={idx}
-                  className="w-1.5 h-1.5 rounded-full bg-slate-300"
-                />
-              )
-            )}
           </div>
         </div>
 
@@ -2395,7 +2312,7 @@ export default function MirrorChamber() {
               <button
                 type="button"
                 onClick={handleSkip}
-                title="Skip this question and move to the next one"
+                title="Skip this topic"
                 className="flex items-center space-x-1.5 text-slate-600 hover:text-slate-900 transition px-2.5 py-1.5 rounded-xl hover:bg-slate-100/80 text-xs font-semibold cursor-pointer"
               >
                 <svg
@@ -2514,10 +2431,18 @@ export default function MirrorChamber() {
             <div className="px-5 pt-3.5 pb-2 border-b border-slate-200/60 bg-white/60 flex items-center justify-between shrink-0">
               <div className="inline-flex bg-slate-100/90 p-1 rounded-xl border border-slate-200/70">
                 <span className="px-3.5 py-1.5 rounded-lg text-xs font-bold bg-white text-slate-800 shadow-xs">
-                  💬 Mirror Call
+                  {activeTab === "board" ? "Vision Board" : "Mirror Call"}
                 </span>
               </div>
-              {context.user_name && (
+              {isCeremonyFinished && activeTab === "call" ? (
+                <button
+                  type="button"
+                  onClick={() => setActiveTab("board")}
+                  className="rounded-lg bg-white px-3 py-1.5 text-xs font-bold text-cyan-800 shadow-xs"
+                >
+                  View your vision board
+                </button>
+              ) : context.user_name && (
                 <span className="text-[11px] font-semibold text-slate-500 hidden sm:inline">
                   For {context.user_name}
                 </span>
@@ -2525,6 +2450,17 @@ export default function MirrorChamber() {
             </div>
           )}
 
+          {activeTab === "board" ? (
+            <div ref={dialogueContainerRef} className="flex-1 min-h-0 overflow-y-auto p-5 md:p-6">
+              <VisionBoard
+                board={boardData}
+                userName={context.user_name || ""}
+                currentStage={currentStage}
+                sessionId={sessionId}
+                onBackToCall={() => setActiveTab("call")}
+              />
+            </div>
+          ) : <>
           <div
             ref={dialogueContainerRef}
             className="flex-1 min-h-0 overflow-y-auto p-5 md:p-6 space-y-4"
@@ -2553,11 +2489,6 @@ export default function MirrorChamber() {
                         <span className="font-outfit text-slate-800 font-bold tracking-tight">
                           HERO
                         </span>
-                        {msg.stageName && (
-                          <span className="text-[10px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded-full border border-slate-200 font-medium">
-                            {STAGE_FRIENDLY_LABELS[msg.stageName] || msg.stageName}
-                          </span>
-                        )}
                       </div>
                       <span className="text-slate-400 font-mono text-[10px]">
                         {msg.timestamp}
@@ -2626,6 +2557,7 @@ export default function MirrorChamber() {
               </button>
             </form>
           </div>
+          </>}
         </section>
       </main>
     </>

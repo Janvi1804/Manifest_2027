@@ -260,45 +260,7 @@ class LayeredMemory:
         )
 
     def apply_correction(self, correction_text: str, turn_idx: int) -> List[str]:
-        """Invalidate outdated insights matching the correction and preserve the new corrected info."""
-        corr_kw = _keywords(correction_text)
-        superseded_cats: List[str] = []
-        # Extract replacement clause if user wrote "... — I want to stay in Mumbai" or "actually ..."
-        rep_match = re.search(
-            r"(?:—|--|\s-\s|\bactually\b|\binstead\b|\bi meant\b|\brather\b|\bput\b)\s*(.+)$",
-            correction_text,
-            re.IGNORECASE,
-        )
-        replacement_val = rep_match.group(1).strip(" .") if rep_match else ""
-        # Strip leading negative contrast ("not hackathon — robotics club")
-        if replacement_val.lower().startswith(("not ", "no ")):
-            replacement_val = ""
-        rep_kw = _keywords(replacement_val) if replacement_val else set()
-
-        # First pass: invalidate active items whose keywords overlap the old/contested part (excluding pure new tokens)
-        contested_kw = corr_kw - rep_kw if rep_kw else corr_kw
-        if contested_kw:
-            for item in reversed(self.narrative_items):
-                if not item.superseded and (_keywords(item.value) & contested_kw):
-                    item.superseded = True
-                    if item.category in self.manifestation and self.manifestation[item.category] is item:
-                        self.manifestation[item.category] = None
-                        superseded_cats.append(item.category)
-
-        # Fallback: invalidate the most recent manifestation insight within the last 3 turns
-        if not superseded_cats:
-            for item in reversed(self.narrative_items):
-                if (
-                    not item.superseded
-                    and item.category in self.manifestation
-                    and item.source_turn >= max(1, turn_idx - 3)
-                ):
-                    item.superseded = True
-                    if self.manifestation[item.category] is item:
-                        self.manifestation[item.category] = None
-                        superseded_cats.append(item.category)
-                    break
-
+        """Apply a correction only to the board field that contains the contested fact."""
         self.add_narrative_note(
             category="user_correction",
             value=correction_text,
@@ -308,20 +270,72 @@ class LayeredMemory:
             confidence=1.0,
         )
 
-        # Preserve the corrected replacement value in the superseded manifestation field
-        is_pure_negative = any(p in replacement_val.lower() for p in ("don't put", "do not put", "skip", "nothing"))
-        if replacement_val and superseded_cats and not is_pure_negative:
-            target_cat = superseded_cats[0]
-            if target_cat != "user_name":
-                self.set_manifestation_insight(
-                    target_cat,
-                    replacement_val,
-                    turn_idx=turn_idx,
-                    snippet=correction_text,
-                    explicit=True,
-                    confidence=1.0,
-                )
-        return superseded_cats
+        statement = re.split(r"[.!?](?:\s|$)", correction_text, maxsplit=1)[0].strip()
+        correction_prefix = (
+            r"^(?:(?:quick |one )?correction\s*:?|actually(?: wait| no)?\b|not quite\b|no,|i meant\b|"
+            r"you misunderstood\b|(?:that['’]s )?not what i meant\b|change it to\b)\s*[,;:—\-]*\s*"
+        )
+        replacement = statement
+        while (stripped := re.sub(correction_prefix, "", replacement, flags=re.IGNORECASE)) != replacement:
+            replacement = stripped
+        has_replacement_cue = statement != replacement
+        replacement = re.sub(r"^change it to\s+", "", replacement, flags=re.IGNORECASE)
+        parts = re.split(r",?\s+not\s+", replacement, maxsplit=1, flags=re.IGNORECASE)
+        positive = parts[0].strip(" ,")
+        old = parts[1].strip(" ,") if len(parts) > 1 else ""
+        if not positive or positive.lower().startswith(("don't ", "do not ", "skip ")):
+            return []
+
+        number_words = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve")
+        number = r"(?:\d+|" + "|".join(number_words) + ")"
+        counted = re.search(rf"\b({number})\s+((?:[\w-]+\s+)*[\w-]+)$", positive, re.IGNORECASE)
+        is_count_correction = bool(counted and re.fullmatch(rf"{number}(?:\s+.*)?", old, re.IGNORECASE))
+        if counted and is_count_correction:
+            noun = re.escape(counted[2].split()[-1])
+            old_count = old.split()[0].lower()
+            alternatives = [old_count]
+            if old_count in number_words:
+                alternatives.append(str(number_words.index(old_count)))
+            elif old_count.isascii() and old_count.isdecimal() and int(old_count) < len(number_words):
+                alternatives.append(number_words[int(old_count)])
+            old_fact = re.compile(rf"\b(?:{'|'.join(alternatives)})\b(?=\s+(?:[\w-]+\s+){{0,2}}{noun}\b)", re.IGNORECASE)
+        else:
+            old_fact = re.compile(rf"(?<!\w){re.escape(old)}(?!\w)", re.IGNORECASE) if old else None
+
+        candidates = [
+            (field, record) for field, record in self.manifestation.items()
+            if field != "user_name" and record
+        ]
+        target = next(((field, record) for field, record in candidates if old_fact and old_fact.search(record.value)), None)
+        if target:
+            field, record = target
+            if counted and is_count_correction:
+                corrected = old_fact.sub(lambda _: counted[1], record.value, count=1)
+            elif re.match(r"^(?:i|we|my|our)\b", positive, re.IGNORECASE):
+                corrected = positive
+            else:
+                corrected = old_fact.sub(lambda _: positive, record.value, count=1)
+        else:
+            if is_count_correction:
+                return []
+            # A replacement without a literal match must still identify one field through shared details.
+            words = _keywords(positive) - {"really", "want", "actually", "instead"}
+            matches = [(len(words & _keywords(record.value)), field) for field, record in candidates]
+            matches.sort(reverse=True)
+            if not matches or not matches[0][0] or (len(matches) > 1 and matches[0][0] == matches[1][0]):
+                recent = [field for field, record in candidates if record.source_turn == turn_idx - 1]
+                if not has_replacement_cue or old or len(recent) != 1:
+                    return []
+                field = recent[0]
+            else:
+                field = matches[0][1]
+            if not has_replacement_cue and not old:
+                self.manifestation[field].superseded = True
+                self.manifestation[field] = None
+                return [field]
+            corrected = positive
+        self.set_manifestation_insight(field, corrected, turn_idx, correction_text, explicit=True, confidence=1.0)
+        return [field]
 
     def add_open_thread(self, topic: str) -> None:
         clean = (topic or "").strip()

@@ -288,7 +288,7 @@ async def create_miro_board(req: MiroCreateRequest):
         await brain.flush_pending_extractions()
         session_board = brain.manifestation_data or {}
         for k, v in session_board.items():
-            if v and not merged_board.get(k):
+            if v:
                 merged_board[k] = v
 
     try:

@@ -6,6 +6,91 @@ from brain import HeroBrain, _record_provider_cooldown, _PROVIDER_COOLDOWN_UNTIL
 from config import CEREMONIAL_CLOSE_STATEMENT
 
 
+def test_correction_updates_only_the_original_board_fact(monkeypatch):
+    monkeypatch.setattr(brain_mod, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(brain_mod, "GROQ_API_KEY", "")
+    brain = HeroBrain()
+    first = brain.process_turn(
+        "My name is Mira. In 2026 I taught 3 pottery workshops. "
+        "In 2027 I want to open a pottery studio. I picture unlocking the door in the morning. "
+        "Call this chapter The Quiet Maker. I saved for the kiln by teaching every weekend."
+    )["manifestation_board"]
+
+    async def run():
+        events = [event async for event in brain.stream_turn_async(
+            "Correction: I taught two pottery workshops, not three. No more questions, please."
+        )]
+        await brain.flush_pending_extractions()
+        brain.reconcile_board_before_mirror()
+        board = brain.manifestation_data
+        assert board["pride_2026"] == "In 2026 I taught two pottery workshops."
+        for field in ("pride_2027", "movie_scene", "grounding_story", "character_name"):
+            assert first[field]
+            assert board[field] == first[field]
+        assert "?" not in events[-1]["payload"]["hero_response"]
+
+    asyncio.run(run())
+
+    inline = HeroBrain().process_turn(
+        "In 2026 I taught three pottery workshops. In 2027 I want to open a pottery studio. "
+        "Actually, I taught two pottery workshops, not three."
+    )["manifestation_board"]
+    assert inline["pride_2026"] == "In 2026 I taught two pottery workshops."
+    assert inline["pride_2027"] == "In 2027 I want to open a pottery studio."
+
+
+def test_repeated_questions_are_removed_from_streamed_and_final_text(monkeypatch):
+    monkeypatch.setattr(brain_mod, "GEMINI_API_KEY", "test")
+    monkeypatch.setattr(brain_mod, "GROQ_API_KEY", "")
+    brain = HeroBrain()
+    question = "What does a quiet morning at your studio look like?"
+    brain.history.extend([
+        {"speaker": "hero", "text": question},
+        {"speaker": "hero", "text": "Teaching sounds like a big part of this for you."},
+    ])
+
+    async def stream(*args, **kwargs):
+        yield "Making chai before class sounds like a lovely ritual. "
+        yield "What would a quiet morning at your studio look like?"
+
+    async def no_extraction(*args, **kwargs):
+        pass
+
+    monkeypatch.setattr(brain, "_stream_gemini_tokens", stream)
+    monkeypatch.setattr(brain, "_run_llm_semantic_extraction_async", no_extraction)
+    expected = "Making chai before class sounds like a lovely ritual."
+
+    async def run():
+        events = [event async for event in brain.stream_turn_async("I would make chai before the first class.")]
+        assert [event["text"] for event in events if event["event"] == "segment"] == [expected]
+        assert events[-1]["payload"]["hero_response"] == expected
+
+    asyncio.run(run())
+    assert brain._post_process_reply(f"{expected} {question}", "I would make chai before the first class.") == expected
+
+
+def test_miro_export_prefers_the_latest_session_board(monkeypatch):
+    import app as api
+
+    brain = HeroBrain()
+    brain._extract_insights_sync("In 2026 I taught three pottery workshops.", 1)
+    brain._extract_insights_sync("I taught two pottery workshops, not three.", 2)
+    monkeypatch.setitem(api.SESSION_STORE, "correction-test", brain)
+    monkeypatch.setattr(api, "MIRO_ACCESS_TOKEN", "test-token")
+
+    async def create_board(board, token):
+        assert board["pride_2026"] == "In 2026 I taught two pottery workshops."
+        assert board["personal_quote"] == "Keep making things."
+        return {"board_id": "test-board"}
+
+    monkeypatch.setattr(api, "create_miro_manifestation_board", create_board)
+    response = asyncio.run(api.create_miro_board(api.MiroCreateRequest(
+        session_id="correction-test",
+        board_data={"pride_2026": "I taught three pottery workshops.", "personal_quote": "Keep making things."},
+    )))
+    assert response.status_code == 200
+
+
 def test_seven_observed_live_extraction_defects():
     # 1, 2, 3, 6: Multi-turn Riya->Ri, sister's Canada aspiration, Boss Ri->Studio Ri, meta-check
     b = HeroBrain()
