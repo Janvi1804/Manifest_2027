@@ -96,6 +96,7 @@ function VisionImageCard({ themeKey }: { themeKey: string }) {
 interface VisionBoardProps {
   board: ManifestationBoardData;
   userName: string;
+  email?: string;
   currentStage: number;
   sessionId?: string;
   onBackToCall?: () => void;
@@ -104,6 +105,7 @@ interface VisionBoardProps {
 export default function VisionBoard({
   board,
   userName,
+  email,
   currentStage,
   sessionId,
   onBackToCall,
@@ -176,6 +178,20 @@ export default function VisionBoard({
       displayName === "Your" ? "Friend" : displayName
     }, what you seek in 2027 is already recognizing you.`;
 
+  const summary = [
+    board.pride_2026 && "2026 reflection: " + board.pride_2026,
+    board.pride_2027 && "2027 vision: " + board.pride_2027,
+    board.character_name && "Future self: " + board.character_name,
+    board.movie_scene && "A moment in 2027: " + board.movie_scene,
+    board.grounding_story && "What you've already done: " + board.grounding_story,
+    miroResult?.view_link && "Miro board: " + miroResult.view_link,
+  ].filter(Boolean).join("\r\n\r\n");
+  const emailDraft = email
+    ? "mailto:" + email.split("@").map(encodeURIComponent).join("@") +
+      "?subject=" + encodeURIComponent("Your Manifest 2027 vision board") +
+      "&body=" + encodeURIComponent(summary)
+    : null;
+
   return (
     <div className="space-y-4 text-xs pb-2">
       {/* Header Banner */}
@@ -206,6 +222,15 @@ export default function VisionBoard({
           </button>
         )}
       </div>
+
+      {emailDraft && (
+        <a
+          href={emailDraft}
+          className="inline-flex rounded-xl border border-slate-200 bg-white px-3.5 py-2 font-semibold text-slate-700 hover:bg-slate-50"
+        >
+          Open board summary as an email draft
+        </a>
+      )}
 
       {/* Miro Board Export (shown cleanly when configured, or tucked behind an optional link) */}
       {(miroConfigured === true || miroResult || showMiroSetup) ? (

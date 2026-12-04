@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import PreCallQuestionnaire from "@/components/PreCallQuestionnaire";
 import VisionBoard from "@/components/VisionBoard";
 import type {
   CeremonyContext,
@@ -11,6 +12,15 @@ import type {
   StatusColor,
   TurnApiResponse,
 } from "@/types/manifest";
+
+const EMPTY_CEREMONY_CONTEXT: CeremonyContext = {
+  user_name: "",
+  preferred_language: "English",
+  characterNameIdea: "",
+  pride2026: "",
+  pride2027: "",
+  coreQualities: [],
+};
 
 // Generic domain vocabulary only, used to help pick the best speech-recognition alternative.
 // Do NOT add a specific person's name here — it biases transcription of every other user's name.
@@ -182,23 +192,16 @@ export default function MirrorChamber() {
   const [ringColor, setRingColor] = useState<string>("rgba(0, 210, 255, 0.35)");
   const [sessionId, setSessionId] = useState<string>("");
   const [boardData, setBoardData] = useState<ManifestationBoardData>({});
+  const [boardEmail, setBoardEmail] = useState("");
   const [activeTab, setActiveTab] = useState<"call" | "board">("call");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [showWelcomeIntro, setShowWelcomeIntro] = useState(false);
+  const [showQuestionnaire, setShowQuestionnaire] = useState(true);
   const [chatText, setChatText] = useState("");
   const [chatPlaceholder, setChatPlaceholder] = useState(
     "Type a thought or speak freely..."
   );
 
-  const [context, setContext] = useState<CeremonyContext>({
-    user_name: "",
-    preferred_language: "English",
-    current_mood: "Hopeful & Dreaming",
-    characterNameIdea: "",
-    pride2026: "",
-    pride2027: "",
-    coreQualities: [],
-  });
+  const [context, setContext] = useState<CeremonyContext>(EMPTY_CEREMONY_CONTEXT);
 
   // Mutable Refs for async callbacks & Web Speech / Audio / VAD
   const isCallActiveRef = useRef(false);
@@ -320,7 +323,6 @@ export default function MirrorChamber() {
       wasInterrupted = false,
       stageName = ""
     ) => {
-      setShowWelcomeIntro(false);
       const timeStr = new Date().toLocaleTimeString([], {
         hour: "2-digit",
         minute: "2-digit",
@@ -1994,14 +1996,13 @@ export default function MirrorChamber() {
   };
 
   const startCall = async (
-    overrideContext?: CeremonyContext,
-    initialMessage?: string
+    activeCtx: CeremonyContext = EMPTY_CEREMONY_CONTEXT,
+    initialMessage?: string,
+    email = ""
   ) => {
-    const activeCtx = overrideContext || contextRef.current;
-    if (overrideContext) {
-      contextRef.current = overrideContext;
-      setContext(overrideContext);
-    }
+    contextRef.current = activeCtx;
+    setContext(activeCtx);
+    setBoardEmail(email);
 
     const nextId = createSessionId();
     currentSessionIdRef.current = nextId;
@@ -2019,7 +2020,7 @@ export default function MirrorChamber() {
     setBoardData(initialBoard);
     messagesRef.current = [];
     setMessages([]);
-    setShowWelcomeIntro(false);
+    setShowQuestionnaire(false);
     isCeremonyFinishedRef.current = false;
     setIsCeremonyFinished(false);
     isSessionPausedRef.current = false;
@@ -2108,13 +2109,19 @@ export default function MirrorChamber() {
     startRecognitionSafe();
   };
 
+  const openQuestionnaire = () => {
+    setActiveTab("call");
+    setShowQuestionnaire(true);
+    requestAnimationFrame(() => document.getElementById("pre-call-name")?.focus());
+  };
+
   const toggleCall = () => {
     if (isCallActive) {
       pauseCall();
     } else if (isSessionPaused && !isCeremonyFinished) {
       resumeCall();
     } else {
-      startCall();
+      openQuestionnaire();
     }
   };
 
@@ -2131,7 +2138,8 @@ export default function MirrorChamber() {
 
   const handleOrbClick = () => {
     if (!isCallActive) {
-      startCall();
+      if (isSessionPaused && !isCeremonyFinished) resumeCall();
+      else openQuestionnaire();
     } else if (isHeroSpeaking) {
       triggerBargeIn();
     }
@@ -2159,7 +2167,6 @@ export default function MirrorChamber() {
     const val = chatText.trim();
     if (!val) return;
     setChatText("");
-    setShowWelcomeIntro(false);
 
     if (isCeremonyFinishedRef.current) {
       isCeremonyFinishedRef.current = false;
@@ -2181,7 +2188,7 @@ export default function MirrorChamber() {
       // stuck on "Hero is thinking..." with nothing able to move it forward. Route this
       // through startCall() instead so the ceremony actually initializes, carrying the
       // typed text in as the real first turn instead of dropping it.
-      startCall(undefined, val);
+      void startCall(EMPTY_CEREMONY_CONTEXT, val);
       return;
     }
 
@@ -2455,6 +2462,7 @@ export default function MirrorChamber() {
               <VisionBoard
                 board={boardData}
                 userName={context.user_name || ""}
+                email={boardEmail}
                 currentStage={currentStage}
                 sessionId={sessionId}
                 onBackToCall={() => setActiveTab("call")}
@@ -2465,7 +2473,14 @@ export default function MirrorChamber() {
             ref={dialogueContainerRef}
             className="flex-1 min-h-0 overflow-y-auto p-5 md:p-6 space-y-4"
           >
-            {messages.length === 0 && !showWelcomeIntro && (
+            {showQuestionnaire && (
+              <PreCallQuestionnaire
+                initialContext={EMPTY_CEREMONY_CONTEXT}
+                onSubmitAndStart={(details, email) => void startCall(details, undefined, email)}
+                onSkip={() => void startCall()}
+              />
+            )}
+            {!showQuestionnaire && messages.length === 0 && (
               <div className="h-full min-h-[220px] flex flex-col items-center justify-center text-center px-6 py-10 space-y-2">
                 <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-500/15 to-purple-500/15 border border-cyan-200/60 flex items-center justify-center text-lg">
                   ✨
@@ -2474,12 +2489,12 @@ export default function MirrorChamber() {
                   Hero is ready to listen
                 </p>
                 <p className="text-xs text-slate-500 max-w-xs leading-relaxed">
-                  Click <span className="font-semibold text-slate-700">Start Voice Mirror</span> or type a message below to begin.
+                  You can also type a message below.
                 </p>
               </div>
             )}
 
-            {messages.map((msg) =>
+            {!showQuestionnaire && messages.map((msg) =>
               msg.speaker === "hero" ? (
                 <div key={msg.id} className="transition duration-300 select-text">
                   <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 shadow-sm space-y-2 select-text">
