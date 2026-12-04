@@ -44,7 +44,9 @@ VPS_CLAUDE_TOKEN = os.getenv("VPS_CLAUDE_TOKEN", "")
 # Groq Whisper STT & Fast LLM Configuration (Set GROQ_API_KEY in .env or Vercel env vars)
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
 GROQ_WHISPER_MODEL = os.getenv("GROQ_WHISPER_MODEL", "whisper-large-v3-turbo")
-GROQ_LLM_MODEL = os.getenv("GROQ_LLM_MODEL", "llama-3.3-70b-versatile")
+GROQ_LLM_MODEL = os.getenv("GROQ_LLM_MODEL", "").strip() or "openai/gpt-oss-120b"
+if GROQ_LLM_MODEL == "llama-3.3-70b-versatile":
+    GROQ_LLM_MODEL = "openai/gpt-oss-120b"
 
 # Gemini Flash Brain Configuration (Set GEMINI_API_KEY in .env or Vercel env vars)
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()

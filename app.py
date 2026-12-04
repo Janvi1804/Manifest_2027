@@ -32,7 +32,7 @@ from memory_engine import detect_language_style
 from config import (
     DEFAULT_VOICE, HINDI_VOICE, FEMALE_VOICE, CEREMONIAL_CLOSE_STATEMENT,
     USE_VPS_CLAUDE, VPS_CLAUDE_URL, VPS_CLAUDE_TOKEN, GEMINI_API_KEY,
-    GROQ_API_KEY, GROQ_WHISPER_MODEL, MIRO_ACCESS_TOKEN,
+    GROQ_API_KEY, GROQ_LLM_MODEL, GROQ_WHISPER_MODEL, MIRO_ACCESS_TOKEN,
     KOKORO_API_URL, KOKORO_API_KEY, KOKORO_DEFAULT_VOICE,
 )
 from miro_service import create_miro_manifestation_board
@@ -321,6 +321,7 @@ async def health_check():
             "vps_claude_configured": bool(USE_VPS_CLAUDE and VPS_CLAUDE_URL and VPS_CLAUDE_TOKEN),
             "gemini_configured": bool(GEMINI_API_KEY),
             "groq_configured": bool(GROQ_API_KEY),
+            "groq_chat_model": GROQ_LLM_MODEL if GROQ_API_KEY else None,
             "tts_provider": "kokoro" if KOKORO_API_URL else ("groq-orpheus" if GROQ_API_KEY else "edge-tts"),
             "kokoro_configured": bool(KOKORO_API_URL),
             "active_sessions": len(SESSION_STORE),

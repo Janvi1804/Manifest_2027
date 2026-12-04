@@ -106,6 +106,19 @@ def test_direct_advice_request_keeps_the_board_facts(monkeypatch):
     for field in ("pride_2026", "pride_2027", "movie_scene", "character_name", "grounding_story"):
         assert reply["manifestation_board"][field] == board_before[field]
 
+    async def full_answer(*args):
+        return "I'd try a shared studio first. It gives you a way to test demand before taking on a full lease.", "groq"
+
+    monkeypatch.setattr(brain, "_query_llm_async", full_answer)
+
+    async def streamed_response():
+        events = [event async for event in brain.stream_turn_async(request)]
+        assert [event["event"] for event in events] == ["segment", "done"]
+        assert events[-1]["payload"]["source"] == "groq"
+        assert events[0]["text"] == events[-1]["payload"]["hero_response"]
+
+    asyncio.run(streamed_response())
+
 
 def test_explicit_miro_handoff_closes_without_another_confirmation(monkeypatch):
     monkeypatch.setattr(brain_mod, "GEMINI_API_KEY", "")

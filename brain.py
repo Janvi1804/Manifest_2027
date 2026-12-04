@@ -666,13 +666,15 @@ class HeroBrain:
         payload = {
             "model": GROQ_LLM_MODEL,
             "temperature": 0.72,
-            "max_tokens": 420,
+            "max_completion_tokens": 620,
             "stream": stream,
             "messages": [
                 {"role": "system", "content": HERO_PERSONA_BLOCK},
                 {"role": "user", "content": prompt},
             ],
         }
+        if GROQ_LLM_MODEL.startswith("openai/gpt-oss-"):
+            payload.update(reasoning_effort="low", include_reasoning=False)
         return url, payload, headers
 
     async def _stream_gemini_tokens(
@@ -1166,16 +1168,19 @@ class HeroBrain:
                 async with aiohttp.ClientSession() as session:
                     obj = None
                     if use_groq:
+                        groq_payload = {
+                            "model": GROQ_LLM_MODEL,
+                            "temperature": 0.0,
+                            "max_completion_tokens": 280,
+                            "response_format": {"type": "json_object"},
+                            "messages": [{"role": "user", "content": prompt}],
+                        }
+                        if GROQ_LLM_MODEL.startswith("openai/gpt-oss-"):
+                            groq_payload.update(reasoning_effort="low", include_reasoning=False)
                         async with session.post(
                             "https://api.groq.com/openai/v1/chat/completions",
                             headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"},
-                            json={
-                                "model": GROQ_LLM_MODEL,
-                                "temperature": 0.0,
-                                "max_tokens": 120,
-                                "response_format": {"type": "json_object"},
-                                "messages": [{"role": "user", "content": prompt}],
-                            },
+                            json=groq_payload,
                             timeout=aiohttp.ClientTimeout(total=3.5),
                         ) as resp:
                             if resp.status == 200:
@@ -1638,7 +1643,17 @@ class HeroBrain:
             elif self.phase == "MIRROR" and self.mirror_text_sent:
                 self.mirror_turns += 1
 
-        order = [self.primary_provider] + [p for p in ("gemini", "groq") if p != self.primary_provider]
+        if (self.phase == "CONVERSATION" and self._wants_direct_answer(user_msg_clean)
+                and not self._is_clarification_request(user_msg_clean)):
+            raw, source = await self._query_llm_async(user_msg_clean, emotion_meta, prosody_meta, http_session)
+            reply = self._post_process_reply(raw or "", user_msg_clean)
+            final = self._finalize_turn(reply, source, was_interrupted, emotion_meta, prosody_meta)
+            elapsed = round((time.perf_counter() - t0) * 1000, 1)
+            yield {"event": "segment", "text": reply, "index": 0, "ttft_ms": elapsed}
+            yield {"event": "done", "payload": final, "ttft_ms": elapsed}
+            return
+
+        order = sorted(("gemini", "groq"), key=lambda provider: provider != self.primary_provider)
         full_tokens: List[str] = []
         seg_buf = ""
         seg_idx = 0
