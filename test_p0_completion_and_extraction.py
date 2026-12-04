@@ -91,6 +91,41 @@ def test_miro_export_prefers_the_latest_session_board(monkeypatch):
     assert response.status_code == 200
 
 
+def test_direct_advice_request_keeps_the_board_facts(monkeypatch):
+    brain = HeroBrain({"user_name": "Mira", "pride2027": "Open a ceramics studio."})
+    request = "I already teach classes, and I'm asking whether I should try a shared studio or rent my own space."
+    board_before = brain.manifestation_data
+    assert "ANSWER DIRECTLY" in brain._assess_conversation_leadership(request, board_before)["action_line"]
+    monkeypatch.setattr(brain, "_query_llm_sync", lambda *args: (
+        "I'd try a shared studio first. It gives you a way to test demand before taking on a full lease. What did you like about 2026?",
+        "gemini",
+    ))
+    reply = brain.process_turn(request)
+    assert reply["hero_response"].startswith("I'd try a shared studio")
+    assert "?" not in reply["hero_response"]
+    for field in ("pride_2026", "pride_2027", "movie_scene", "character_name", "grounding_story"):
+        assert reply["manifestation_board"][field] == board_before[field]
+
+
+def test_explicit_miro_handoff_closes_without_another_confirmation(monkeypatch):
+    monkeypatch.setattr(brain_mod, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(brain_mod, "GROQ_API_KEY", "")
+    context = {"pride2027": "Open a ceramics studio."}
+    message = "Let's stop here and make my Miro board."
+
+    async def run():
+        brain = HeroBrain(context)
+        events = [event async for event in brain.stream_turn_async(message)]
+        assert [event["event"] for event in events] == ["segment", "done"]
+        assert events[-1]["payload"]["is_finished"]
+        assert events[-1]["payload"]["manifestation_board"]["pride_2027"] == context["pride2027"]
+        assert (await HeroBrain(context).process_turn_async("How do I create a Miro board?"))["is_finished"] is False
+
+    asyncio.run(run())
+    assert HeroBrain(context).process_turn(message)["is_finished"]
+    assert not HeroBrain(context).process_turn("Don't make my Miro board yet.")["is_finished"]
+
+
 def test_seven_observed_live_extraction_defects():
     # 1, 2, 3, 6: Multi-turn Riya->Ri, sister's Canada aspiration, Boss Ri->Studio Ri, meta-check
     b = HeroBrain()

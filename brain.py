@@ -145,6 +145,7 @@ CONVERSATIONAL STYLE & LEADERSHIP:
 - Never get stuck paraphrasing the same struggle or emotion across turns. Once a point is understood, offer a fresh angle or transition naturally toward 2027, an everyday scene, future identity, or real proof.
 - Avoid repetitive poetic clichés ("mental static", "clearing the slate", "survival mode", "room to breathe", "background hum", "redirecting energy") and generic filler ("That makes sense", "I hear you", "No small thing"). Use clear, warm, specific, everyday language with natural length variation.
 - Answer direct questions and requests for opinions thoughtfully and directly. Never invent specific goals for the user; keep suggestions as gentle options until they accept them.
+- Lead with the answer when they ask for help, options, a comparison, or a recommendation. Give the number of options they ask for and use the facts they shared. Avoid opening with a generic empathy line or asking another question before helping. Continue discussing the latest topic unless the user asks to move on.
 - Allow uncertainty, humor, disagreement, corrections, and topic changes without defensiveness. Never repeat a rejected or already-answered topic, and avoid repeating their name every turn.
 - Never assume or project feelings on a simple greeting (like "Hi, I'm Rahul") — keep greetings warm, simple, and grounded only in what they actually said."""
 
@@ -162,6 +163,7 @@ class HeroBrain:
         self.mirror_text_sent = False
         self.current_stage = 1
         self.miro_board_result: Optional[Dict[str, Any]] = None
+        self.miro_board_lock = asyncio.Lock()
 
         self.memory = LayeredMemory(self.context)
         self.emotion_engine = EmotionEngine()
@@ -325,6 +327,28 @@ class HeroBrain:
         if any(p in msg_l for p in mirror_phrases):
             return "mirror"
         return None
+
+    def _wants_miro_handoff(self, user_msg: str) -> bool:
+        text = user_msg.lower().replace("’", "'").strip()
+        if self._is_not_ready_or_correction(text) or re.search(
+            r"\b(?:don't|do not|not yet|no need to|should i|how (?:do|can|would|should) i)\b", text
+        ):
+            return False
+        return bool(re.search(
+            r"\b(?:create|make|open|show|generate|build)\b[^.!?]{0,45}\bmiro\s*board\b"
+            r"|\bexport\b[^.!?]{0,45}\b(?:to|in) miro\b",
+            text,
+        ))
+
+    @staticmethod
+    def _wants_direct_answer(user_msg: str) -> bool:
+        return "?" in user_msg or bool(re.search(
+            r"^(?:what|which|where|how|why|when|can|could|would|should|is|are)\s+(?:i|we|you|it|that|this|my|our|the)\b"
+            r"|\b(?:what do you think|what would you (?:do|suggest)|i'm asking|i am asking|whether i should|"
+            r"should i|give me|help me (?:choose|decide|compare|figure)|please (?:compare|explain|recommend|suggest)|"
+            r"stick to (?:my|the) (?:question|topic))\b",
+            user_msg.lower().replace("’", "'"),
+        ))
 
     @staticmethod
     def _is_board_correction(user_msg: str) -> bool:
@@ -508,6 +532,12 @@ class HeroBrain:
             action_line = (
                 "Conversational action: EXPLAIN & INITIATE — Briefly explain Manifest 2027 (reflecting on 2026, shaping what you want for 2027, and creating a personal manifestation board) in 1–2 clear sentences, then invite them to share how 2026 has been or what's on their mind."
             )
+        elif self._wants_direct_answer(user_msg) and not is_progression_req:
+            action_line = (
+                "Conversational action: ANSWER DIRECTLY — Start with the actual answer or recommendation. "
+                "If they asked for options, give distinct, practical choices and state the relevant trade-off. "
+                "Use details they already gave and leave the board prompts aside for this turn."
+            )
         elif is_progression_req:
             action_line = (
                 f"Conversational action: TRANSITION & INVITE — They explicitly asked to move forward. Give a brief, natural bridge and immediately invite them into {next_theme_desc} with one clear, engaging question."
@@ -519,10 +549,6 @@ class HeroBrain:
         elif stagnation_risk:
             action_line = (
                 f"Conversational action: ADVANCE PAST REPETITION — React to the detail they just shared and let it land. If they ask to move on, offer {next_theme_desc} as an option."
-            )
-        elif msg_l.endswith("?"):
-            action_line = (
-                "Conversational action: ANSWER DIRECTLY — Answer their question directly and thoughtfully in plain English. Only add a follow-up question if it naturally advances the conversation."
             )
         elif self.turn_count <= 2 and not board_now.get("pride_2026") and not board_now.get("pride_2027"):
             action_line = (
@@ -580,6 +606,7 @@ class HeroBrain:
         extra_line = f"{' | '.join(extra_parts)}\n" if extra_parts else ""
 
         board_now = self.memory.export_manifestation_dict()
+        established_details = json.dumps({key: value for key, value in board_now.items() if value}, ensure_ascii=False)
         today_str = datetime.now().strftime("%B %d, %Y")
         leadership = self._assess_conversation_leadership(user_msg, board_now)
 
@@ -598,6 +625,7 @@ class HeroBrain:
             f"{mirror_instruction + chr(10) if mirror_instruction else ''}"
             f"{leadership['journey_line']}\n"
             f"{leadership['action_line']}\n"
+            f"Details the user already provided. Do not ask for these again: {established_details}\n"
             f"{extra_line}"
             f"Emotion signal (uncertain={emotion_meta.get('is_uncertain', True)}): {emotion_meta.get('label', 'Reflective')}\n"
             f"Relevant narrative memory: {narrative_str}\n"
@@ -825,14 +853,12 @@ class HeroBrain:
             if self._last_substantive_question:
                 return f"Sorry, let me put that more simply: {self._last_substantive_question}"
             return "Sorry about that — could you tell me what you'd like me to clarify?"
-        if msg_l.endswith("?"):
+        if self._wants_direct_answer(user_msg):
             if any(p in msg_l for p in ("what this is about", "what is this", "manifest 2027", "how does this work", "what is this about")):
                 return "Manifest 2027 is a relaxed space to talk through what you're proud of from 2026 and what you want 2027 to feel like, and we turn it into a personal reflection board when you're ready."
-            q_options = (
-                "That's a fair question — what part of it matters most to you right now?",
-                "Good question — what would feel most helpful to focus on first?",
-            )
-            return q_options[self.turn_count % len(q_options)]
+            if msg_l in {"can we keep it casual?", "can we just chat?", "can we just talk?"}:
+                return "Of course. We can just chat and take it from there."
+            return "I'm having trouble getting you a proper answer right now. Give me a moment and try that again."
         if self._active_topic == "future_visualization":
             return "I can see why that picture matters to you. We can stay with it for a bit."
         options = (
@@ -881,13 +907,26 @@ class HeroBrain:
 
         # Do not pollute board fields with wrap-up/confirmation utterances, meta-checks, or clarification requests
         if (
-            self._is_explicit_close_or_mirror(clean)
+            self._wants_miro_handoff(clean)
+            or self._is_explicit_close_or_mirror(clean)
             or self._is_clarification_request(clean)
             or re.match(
                 r"^(?:yes|yeah|yep|haan|ha|ji)?[\s,!.]*(?:that(?:'s| is)?\s+(?:completely\s+)?true|feels\s+(?:completely\s+)?true|make sure\b)",
                 msg_l,
             )
         ):
+            return
+
+        # Keep a factual statement before a request, without using the request itself as board content.
+        if self._wants_direct_answer(clean):
+            statements = []
+            for sentence in re.split(r"(?<=[.!?])\s+", clean):
+                if self._wants_direct_answer(sentence):
+                    break
+                if re.search(r"\b(?:2026|2027|last year|next year|i taught|i built|i want|i saved)\b", sentence, re.I):
+                    statements.append(sentence)
+            if statements:
+                self._extract_insights_sync(" ".join(statements), turn_idx)
             return
 
         # Use each claim's own evidence when a person shares several topics in one turn.
@@ -1109,7 +1148,9 @@ class HeroBrain:
         use_gemini = bool(not use_groq and GEMINI_API_KEY and _is_provider_available("gemini"))
         if not use_groq and not use_gemini:
             return
-        if len((user_msg or "").split()) < 6 or user_msg.strip().endswith("?") or self._is_explicit_close_or_mirror(user_msg) or self._is_board_correction(user_msg) or self._wants_to_skip(user_msg):
+        if (len((user_msg or "").split()) < 6 or self._wants_direct_answer(user_msg)
+                or self._wants_miro_handoff(user_msg) or self._is_explicit_close_or_mirror(user_msg)
+                or self._is_board_correction(user_msg) or self._wants_to_skip(user_msg)):
             return
         # Preserve primary Gemini conversational capacity when Groq is unset
         if use_gemini and (any(t == turn_idx for t in self._field_latest_turn.values()) or len(self.model_metrics["failures"]) > 0):
@@ -1209,7 +1250,9 @@ class HeroBrain:
                 continue
             utext = (entry.get("text") or "").strip()
             ul = utext.lower()
-            if not utext or ul.endswith("?") or self._is_clarification_request(utext) or self._is_explicit_close_or_mirror(utext) or self._is_board_correction(utext) or self._wants_to_skip(utext):
+            if (not utext or self._wants_direct_answer(utext) or self._is_clarification_request(utext)
+                    or self._wants_miro_handoff(utext) or self._is_explicit_close_or_mirror(utext)
+                    or self._is_board_correction(utext) or self._wants_to_skip(utext)):
                 continue
             if len(utext.split()) <= 3 and ul.rstrip(".!,") in {"yes", "yeah", "yep", "exactly", "true", "okay", "ok", "haan", "ha"}:
                 continue
@@ -1301,6 +1344,8 @@ class HeroBrain:
             r"\b(?:no more questions|stop asking|don't ask|just listen|skip this|wrap up|please finish)\b",
             user_msg, re.IGNORECASE,
         )) or self._is_board_correction(user_msg)
+        if self._wants_direct_answer(user_msg) and not clarification:
+            avoid_questions = True
         if recent and recent[-1].rstrip().endswith("?") and not clarification:
             avoid_questions = True
         previous_questions = [
@@ -1491,6 +1536,9 @@ class HeroBrain:
         if early is not None:
             return early
         self._extract_insights_sync(user_msg_clean, self.turn_count)
+        if self._wants_miro_handoff(user_msg_clean):
+            self.reconcile_board_before_mirror()
+            return self._finalize_miro_handoff(was_interrupted, emotion_meta, prosody_meta)
         llm_reply, src = self._query_llm_sync(user_msg_clean, emotion_meta, prosody_meta)
         special = self._handle_mirror_or_close(user_msg_clean, llm_reply, src)
         if special:
@@ -1510,9 +1558,12 @@ class HeroBrain:
         if early is not None:
             return early
         self.schedule_background_extraction(user_msg_clean, self.turn_count)
-        if self._is_explicit_close_or_mirror(user_msg_clean) or self.phase == "MIRROR":
+        wants_board = self._wants_miro_handoff(user_msg_clean)
+        if wants_board or self._is_explicit_close_or_mirror(user_msg_clean) or self.phase == "MIRROR":
             await self.flush_pending_extractions()
             self.reconcile_board_before_mirror()
+        if wants_board:
+            return self._finalize_miro_handoff(was_interrupted, emotion_meta, prosody_meta)
         llm_reply, src = await self._query_llm_async(user_msg_clean, emotion_meta, prosody_meta, http_session=http_session)
         special = self._handle_mirror_or_close(user_msg_clean, llm_reply, src)
         if special:
@@ -1522,6 +1573,14 @@ class HeroBrain:
         else:
             reply, final_src = self._post_process_reply("", user_msg_clean), "fallback"
         return self._finalize_turn(reply, final_src, was_interrupted, emotion_meta, prosody_meta)
+
+    def _finalize_miro_handoff(self, was_interrupted: bool, emotion_meta: Dict[str, Any], prosody_meta: Dict[str, Any]) -> Dict[str, Any]:
+        self.phase = "DONE"
+        self.is_finished = True
+        self.mirror_text_sent = True
+        return self._finalize_turn(
+            "Got it. I'll open your vision board now.", "ceremonial", was_interrupted, emotion_meta, prosody_meta
+        )
 
     async def stream_turn_async(
         self, user_message: str = "", was_interrupted: bool = False, audio_duration_sec: float = 0.0, http_session: Any = None, interrupted_heard_text: str = ""
@@ -1538,6 +1597,13 @@ class HeroBrain:
 
         # Non-blocking background extraction runs concurrently with LLM streaming
         self.schedule_background_extraction(user_msg_clean, self.turn_count)
+        if self._wants_miro_handoff(user_msg_clean):
+            await self.flush_pending_extractions()
+            self.reconcile_board_before_mirror()
+            final = self._finalize_miro_handoff(was_interrupted, emotion_meta, prosody_meta)
+            yield {"event": "segment", "text": final["hero_response"], "index": 0}
+            yield {"event": "done", "payload": final, "ttft_ms": round((time.perf_counter() - t0) * 1000, 1)}
+            return
 
         not_ready = self._is_not_ready_or_correction(user_msg_clean)
         intent = self._is_explicit_close_or_mirror(user_msg_clean)

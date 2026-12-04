@@ -13,7 +13,7 @@ const MOOD_OPTIONS = [
 
 interface PreCallQuestionnaireProps {
   initialContext: CeremonyContext;
-  onSubmitAndStart: (ctx: CeremonyContext, email: string) => void;
+  onSubmitAndStart: (ctx: CeremonyContext) => void;
   onSkip: () => void;
 }
 
@@ -23,7 +23,6 @@ export default function PreCallQuestionnaire({
   onSkip,
 }: PreCallQuestionnaireProps) {
   const [name, setName] = useState(initialContext.user_name || "");
-  const [email, setEmail] = useState("");
   const [mood, setMood] = useState(initialContext.current_mood || "");
   const [pride2026, setPride2026] = useState(initialContext.pride2026 || "");
   const [pride2027, setPride2027] = useState(initialContext.pride2027 || "");
@@ -38,7 +37,7 @@ export default function PreCallQuestionnaire({
       pride2027: pride2027.trim(),
       characterNameIdea: "",
       coreQualities: [],
-    }, email.trim());
+    });
   };
 
   return (
@@ -75,26 +74,6 @@ export default function PreCallQuestionnaire({
             required
             className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-slate-800 placeholder-slate-400 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/10 font-medium"
           />
-        </div>
-
-        <div>
-          <label htmlFor="pre-call-email" className="block text-slate-700 font-semibold mb-1">
-            Email address <span className="text-slate-500 font-normal">(optional)</span>
-          </label>
-          <input
-            id="pre-call-email"
-            type="email"
-            autoComplete="email"
-            maxLength={254}
-            aria-describedby="pre-call-email-help"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            placeholder="you@example.com"
-            className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-slate-800 placeholder-slate-400 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/10 font-medium"
-          />
-          <p id="pre-call-email-help" className="mt-1.5 text-[11px] text-slate-500">
-            Use your email address to open a draft of your board summary at the end.
-          </p>
         </div>
 
         <fieldset>
@@ -154,6 +133,9 @@ export default function PreCallQuestionnaire({
         </div>
       </div>
 
+      <p className="text-[11px] text-slate-500">
+        When you finish the conversation, your vision board summary is sent to Miro to create your board.
+      </p>
       <div className="pt-2 flex flex-col-reverse sm:flex-row items-center justify-between gap-2">
         <button
           type="button"

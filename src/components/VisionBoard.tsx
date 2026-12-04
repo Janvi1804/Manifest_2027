@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { ManifestationBoardData, MiroBoardResult } from "@/types/manifest";
 
 interface ThemeVisual {
@@ -99,6 +99,7 @@ interface VisionBoardProps {
   email?: string;
   currentStage: number;
   sessionId?: string;
+  autoExport?: boolean;
   onBackToCall?: () => void;
 }
 
@@ -108,6 +109,7 @@ export default function VisionBoard({
   email,
   currentStage,
   sessionId,
+  autoExport = false,
   onBackToCall,
 }: VisionBoardProps) {
   const [miroConfigured, setMiroConfigured] = useState<boolean | null>(null);
@@ -116,6 +118,8 @@ export default function VisionBoard({
   const [isCreatingMiro, setIsCreatingMiro] = useState(false);
   const [miroError, setMiroError] = useState("");
   const [miroResult, setMiroResult] = useState<MiroBoardResult | null>(null);
+  const autoExported = useRef(false);
+  const exportInFlight = useRef(false);
 
   useEffect(() => {
     fetch("/api/miro/status")
@@ -124,7 +128,9 @@ export default function VisionBoard({
       .catch(() => setMiroConfigured(false));
   }, []);
 
-  const handleCreateMiroBoard = async () => {
+  const createMiroBoard = useCallback(async (token?: string) => {
+    if (exportInFlight.current || miroResult) return;
+    exportInFlight.current = true;
     setIsCreatingMiro(true);
     setMiroError("");
     try {
@@ -134,7 +140,7 @@ export default function VisionBoard({
         body: JSON.stringify({
           session_id: sessionId,
           board_data: board,
-          miro_token: customMiroToken.trim() || undefined,
+          miro_token: token,
         }),
       });
       const data = await resp.json();
@@ -153,9 +159,17 @@ export default function VisionBoard({
     } catch {
       setMiroError("Network error while connecting to Miro API.");
     } finally {
+      exportInFlight.current = false;
       setIsCreatingMiro(false);
     }
-  };
+  }, [board, miroResult, sessionId]);
+
+  const hasBoardDetails = Boolean(board.pride_2026 || board.pride_2027 || board.movie_scene || board.character_name || board.grounding_story);
+  useEffect(() => {
+    if (!autoExport || !hasBoardDetails || miroConfigured !== true || autoExported.current) return;
+    autoExported.current = true;
+    void createMiroBoard();
+  }, [autoExport, createMiroBoard, hasBoardDetails, miroConfigured]);
 
   const displayName = board.user_name || userName || "Your";
   const themes =
@@ -240,9 +254,11 @@ export default function VisionBoard({
               <span className="text-[10px] font-bold uppercase tracking-wider text-amber-800 block">
                 Miro Board Export
               </span>
-              <p className="text-[11px] text-slate-600 font-medium">
+              <p role="status" className="text-[11px] text-slate-600 font-medium">
                 {miroResult
                   ? `Live Miro board created (${miroResult.items_created} items added).`
+                  : isCreatingMiro
+                  ? "Creating your board in Miro…"
                   : "Save this Vision Board as an interactive Miro board."}
               </p>
             </div>
@@ -259,11 +275,11 @@ export default function VisionBoard({
             ) : (
               <button
                 type="button"
-                onClick={handleCreateMiroBoard}
+                onClick={() => void createMiroBoard(customMiroToken.trim() || undefined)}
                 disabled={isCreatingMiro}
                 className="bg-gradient-to-r from-amber-500 to-orange-500 hover:opacity-95 disabled:opacity-60 text-white font-bold px-4 py-2 rounded-xl text-xs shadow-sm transition cursor-pointer shrink-0"
               >
-                {isCreatingMiro ? "Creating Miro Board..." : "Create on Miro ✦"}
+                {isCreatingMiro ? "Creating Miro board…" : miroError ? "Try again" : "Create on Miro"}
               </button>
             )}
           </div>

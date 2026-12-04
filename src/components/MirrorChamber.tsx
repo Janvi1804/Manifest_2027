@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import EmailEntryModal from "@/components/EmailEntryModal";
 import PreCallQuestionnaire from "@/components/PreCallQuestionnaire";
 import VisionBoard from "@/components/VisionBoard";
 import type {
@@ -195,7 +196,8 @@ export default function MirrorChamber() {
   const [boardEmail, setBoardEmail] = useState("");
   const [activeTab, setActiveTab] = useState<"call" | "board">("call");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [showQuestionnaire, setShowQuestionnaire] = useState(true);
+  const [onboardingStep, setOnboardingStep] = useState<"email" | "questionnaire" | "conversation">("email");
+  const showQuestionnaire = onboardingStep === "questionnaire";
   const [chatText, setChatText] = useState("");
   const [chatPlaceholder, setChatPlaceholder] = useState(
     "Type a thought or speak freely..."
@@ -569,13 +571,13 @@ export default function MirrorChamber() {
     stopAudio();
     stopWhisperStream();
 
-    try {
+    if (!isCeremonyFinishedRef.current) {
       fetch("/api/reset", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ session_id: currentSessionIdRef.current }),
       }).catch(() => {});
-    } catch {}
+    }
 
     setCoreState("core-idle");
     updateStatus(
@@ -660,6 +662,13 @@ export default function MirrorChamber() {
         appendMessage("hero", data.hero_response, false, stageNameForMsg);
       };
 
+      if (data.is_finished) {
+        isCeremonyFinishedRef.current = true;
+        setIsCeremonyFinished(true);
+        setActiveTab("board");
+        stopRecognitionSafe();
+      }
+
       if (skipAudio) {
         showHeroMessage();
       } else {
@@ -673,11 +682,6 @@ export default function MirrorChamber() {
         );
       }
 
-      if (data.is_finished) {
-        isCeremonyFinishedRef.current = true;
-        setIsCeremonyFinished(true);
-        stopRecognitionSafe();
-      }
     },
     [appendMessage, stopRecognitionSafe]
   );
@@ -1995,14 +1999,9 @@ export default function MirrorChamber() {
     }
   };
 
-  const startCall = async (
-    activeCtx: CeremonyContext = EMPTY_CEREMONY_CONTEXT,
-    initialMessage?: string,
-    email = ""
-  ) => {
+  const startCall = async (activeCtx: CeremonyContext = EMPTY_CEREMONY_CONTEXT) => {
     contextRef.current = activeCtx;
     setContext(activeCtx);
-    setBoardEmail(email);
 
     const nextId = createSessionId();
     currentSessionIdRef.current = nextId;
@@ -2020,7 +2019,8 @@ export default function MirrorChamber() {
     setBoardData(initialBoard);
     messagesRef.current = [];
     setMessages([]);
-    setShowQuestionnaire(false);
+    setOnboardingStep("conversation");
+    skippedFieldsRef.current = [];
     isCeremonyFinishedRef.current = false;
     setIsCeremonyFinished(false);
     isSessionPausedRef.current = false;
@@ -2033,8 +2033,8 @@ export default function MirrorChamber() {
     updateStatus("Connecting to Hero...", "purple");
     unlockSharedAudio();
 
-    // The greeting and typed turns can proceed while the browser handles mic access.
-    await sendTurn(initialMessage || "", false, 0.0, Boolean(initialMessage));
+    // Let the greeting start while the browser handles microphone access.
+    await sendTurn("", false, 0.0, false);
   };
 
   const pauseCall = () => {
@@ -2109,10 +2109,14 @@ export default function MirrorChamber() {
     startRecognitionSafe();
   };
 
-  const openQuestionnaire = () => {
+  const openOnboarding = () => {
+    if (showQuestionnaire) {
+      document.getElementById("pre-call-name")?.focus();
+      return;
+    }
     setActiveTab("call");
-    setShowQuestionnaire(true);
-    requestAnimationFrame(() => document.getElementById("pre-call-name")?.focus());
+    setBoardEmail("");
+    setOnboardingStep("email");
   };
 
   const toggleCall = () => {
@@ -2121,7 +2125,7 @@ export default function MirrorChamber() {
     } else if (isSessionPaused && !isCeremonyFinished) {
       resumeCall();
     } else {
-      openQuestionnaire();
+      openOnboarding();
     }
   };
 
@@ -2139,7 +2143,7 @@ export default function MirrorChamber() {
   const handleOrbClick = () => {
     if (!isCallActive) {
       if (isSessionPaused && !isCeremonyFinished) resumeCall();
-      else openQuestionnaire();
+      else openOnboarding();
     } else if (isHeroSpeaking) {
       triggerBargeIn();
     }
@@ -2165,30 +2169,15 @@ export default function MirrorChamber() {
   const handleSendText = (e: React.FormEvent) => {
     e.preventDefault();
     const val = chatText.trim();
-    if (!val) return;
+    if (!val || onboardingStep !== "conversation" || isCeremonyFinishedRef.current) return;
     setChatText("");
 
-    if (isCeremonyFinishedRef.current) {
-      isCeremonyFinishedRef.current = false;
-      setIsCeremonyFinished(false);
-      currentStageRef.current = 1;
-      setCurrentStage(1);
-      const nextId = createSessionId();
-    currentSessionIdRef.current = nextId;
-    setSessionId(nextId);
-    }
     if (isHeroSpeakingRef.current) {
       stopAudio();
     }
 
     if (!isCallActiveRef.current && !isSessionPausedRef.current) {
-      // Typing directly into the box before "Start Call"/"Skip" used to send a turn
-      // into a half-started session: isCallActive stayed false, so unlockSharedAudio()
-      // and the mic/listening setup in startCall() never ran, and the turn could get
-      // stuck on "Hero is thinking..." with nothing able to move it forward. Route this
-      // through startCall() instead so the ceremony actually initializes, carrying the
-      // typed text in as the real first turn instead of dropping it.
-      void startCall(EMPTY_CEREMONY_CONTEXT, val);
+      openOnboarding();
       return;
     }
 
@@ -2457,18 +2446,21 @@ export default function MirrorChamber() {
             </div>
           )}
 
-          {activeTab === "board" ? (
-            <div ref={dialogueContainerRef} className="flex-1 min-h-0 overflow-y-auto p-5 md:p-6">
+          {onboardingStep === "conversation" && isCeremonyFinished && (
+            <div className={activeTab === "board" ? "flex-1 min-h-0 overflow-y-auto p-5 md:p-6" : "hidden"}>
               <VisionBoard
+                key={sessionId}
                 board={boardData}
                 userName={context.user_name || ""}
                 email={boardEmail}
                 currentStage={currentStage}
                 sessionId={sessionId}
+                autoExport
                 onBackToCall={() => setActiveTab("call")}
               />
             </div>
-          ) : <>
+          )}
+          {activeTab === "call" && <>
           <div
             ref={dialogueContainerRef}
             className="flex-1 min-h-0 overflow-y-auto p-5 md:p-6 space-y-4"
@@ -2476,11 +2468,11 @@ export default function MirrorChamber() {
             {showQuestionnaire && (
               <PreCallQuestionnaire
                 initialContext={EMPTY_CEREMONY_CONTEXT}
-                onSubmitAndStart={(details, email) => void startCall(details, undefined, email)}
+                onSubmitAndStart={(details) => void startCall(details)}
                 onSkip={() => void startCall()}
               />
             )}
-            {!showQuestionnaire && messages.length === 0 && (
+            {onboardingStep === "conversation" && messages.length === 0 && (
               <div className="h-full min-h-[220px] flex flex-col items-center justify-center text-center px-6 py-10 space-y-2">
                 <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-500/15 to-purple-500/15 border border-cyan-200/60 flex items-center justify-center text-lg">
                   ✨
@@ -2494,7 +2486,7 @@ export default function MirrorChamber() {
               </div>
             )}
 
-            {!showQuestionnaire && messages.map((msg) =>
+            {onboardingStep === "conversation" && messages.map((msg) =>
               msg.speaker === "hero" ? (
                 <div key={msg.id} className="transition duration-300 select-text">
                   <div className="bg-white/95 border border-slate-200/90 rounded-2xl p-4 shadow-sm space-y-2 select-text">
@@ -2539,7 +2531,7 @@ export default function MirrorChamber() {
           </div>
 
           {/* Message Input Capsule */}
-          <div className="p-4 md:p-5 border-t border-slate-200/70 bg-white/70 backdrop-blur-md">
+          {onboardingStep === "conversation" && !isCeremonyFinished && <div className="p-4 md:p-5 border-t border-slate-200/70 bg-white/70 backdrop-blur-md">
             <form
               onSubmit={handleSendText}
               className="relative flex items-center bg-white border border-slate-200/90 focus-within:border-cyan-500/80 focus-within:ring-2 focus-within:ring-cyan-500/10 rounded-2xl p-1.5 shadow-sm transition-all"
@@ -2571,10 +2563,18 @@ export default function MirrorChamber() {
                 </svg>
               </button>
             </form>
-          </div>
+          </div>}
           </>}
         </section>
       </main>
+      {onboardingStep === "email" && (
+        <EmailEntryModal
+          onContinue={(email) => {
+            setBoardEmail(email);
+            setOnboardingStep("questionnaire");
+          }}
+        />
+      )}
     </>
   );
 }

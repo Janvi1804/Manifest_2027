@@ -18,7 +18,7 @@ import webbrowser
 from collections import deque, defaultdict
 from typing import Optional, Dict, Any, List, Tuple
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, StreamingResponse, Response
@@ -31,7 +31,8 @@ from brain import HeroBrain
 from memory_engine import detect_language_style
 from config import (
     DEFAULT_VOICE, HINDI_VOICE, FEMALE_VOICE, CEREMONIAL_CLOSE_STATEMENT,
-    USE_VPS_CLAUDE, GROQ_API_KEY, GROQ_WHISPER_MODEL, MIRO_ACCESS_TOKEN,
+    USE_VPS_CLAUDE, VPS_CLAUDE_URL, VPS_CLAUDE_TOKEN, GEMINI_API_KEY,
+    GROQ_API_KEY, GROQ_WHISPER_MODEL, MIRO_ACCESS_TOKEN,
     KOKORO_API_URL, KOKORO_API_KEY, KOKORO_DEFAULT_VOICE,
 )
 from miro_service import create_miro_manifestation_board
@@ -280,22 +281,19 @@ async def create_miro_board(req: MiroCreateRequest):
             status_code=400,
         )
 
-    merged_board: Dict[str, Any] = dict(req.board_data or {})
-    if req.session_id and req.session_id in SESSION_STORE:
-        brain = SESSION_STORE[req.session_id]
-        if getattr(brain, "miro_board_result", None):
-            return JSONResponse({"success": True, **brain.miro_board_result})
-        await brain.flush_pending_extractions()
-        session_board = brain.manifestation_data or {}
-        for k, v in session_board.items():
-            if v:
-                merged_board[k] = v
-
+    brain = SESSION_STORE.get(req.session_id) if req.session_id else None
     try:
-        result = await create_miro_manifestation_board(merged_board, token)
-        if req.session_id and req.session_id in SESSION_STORE:
-            SESSION_STORE[req.session_id].miro_board_result = result
-        return JSONResponse({"success": True, **result})
+        async with (brain.miro_board_lock if brain else nullcontext()):
+            merged_board: Dict[str, Any] = dict(req.board_data or {})
+            if brain:
+                if brain.miro_board_result:
+                    return JSONResponse({"success": True, **brain.miro_board_result})
+                await brain.flush_pending_extractions()
+                merged_board.update({key: value for key, value in brain.manifestation_data.items() if value})
+            result = await create_miro_manifestation_board(merged_board, token)
+            if brain:
+                brain.miro_board_result = result
+            return JSONResponse({"success": True, **result})
     except Exception as e:
         _report_error("miro", e)
         return JSONResponse({"success": False, "error": str(e)}, status_code=500)
@@ -320,6 +318,8 @@ async def health_check():
         "uptime_sec": round(time.time() - APP_START_TIME, 1),
         "checks": {
             "vps_claude_enabled": USE_VPS_CLAUDE,
+            "vps_claude_configured": bool(USE_VPS_CLAUDE and VPS_CLAUDE_URL and VPS_CLAUDE_TOKEN),
+            "gemini_configured": bool(GEMINI_API_KEY),
             "groq_configured": bool(GROQ_API_KEY),
             "tts_provider": "kokoro" if KOKORO_API_URL else ("groq-orpheus" if GROQ_API_KEY else "edge-tts"),
             "kokoro_configured": bool(KOKORO_API_URL),
@@ -557,6 +557,16 @@ def _get_or_restore_brain(
                     txt = str(t.get("text", ""))
                     brain.history.append({"speaker": spk, "text": txt})
                     brain.memory.record_turn(spk, txt)
+                    if spk == "hero" and txt.rstrip().endswith("?"):
+                        brain._last_substantive_question = txt.strip()
+            if any(turn["speaker"] == "hero" for turn in brain.history):
+                if current_stage == 6:
+                    brain.phase = "MIRROR"
+                    brain.mirror_text_sent = True
+                elif current_stage == 7:
+                    brain.phase = "DONE"
+                    brain.mirror_text_sent = True
+                    brain.is_finished = True
         SESSION_STORE[sess_id] = brain
     else:
         brain = SESSION_STORE[sess_id]
