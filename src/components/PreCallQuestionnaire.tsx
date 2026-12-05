@@ -14,13 +14,11 @@ const MOOD_OPTIONS = [
 interface PreCallQuestionnaireProps {
   initialContext: CeremonyContext;
   onSubmitAndStart: (ctx: CeremonyContext) => void;
-  onSkip: () => void;
 }
 
 export default function PreCallQuestionnaire({
   initialContext,
   onSubmitAndStart,
-  onSkip,
 }: PreCallQuestionnaireProps) {
   const [name, setName] = useState(initialContext.user_name || "");
   const [mood, setMood] = useState(initialContext.current_mood || "");
@@ -32,7 +30,7 @@ export default function PreCallQuestionnaire({
     onSubmitAndStart({
       user_name: name.trim(),
       preferred_language: "English",
-      current_mood: mood || undefined,
+      current_mood: mood,
       pride2026: pride2026.trim(),
       pride2027: pride2027.trim(),
       characterNameIdea: "",
@@ -54,7 +52,7 @@ export default function PreCallQuestionnaire({
             Before we chat
           </h2>
           <p className="text-[11px] text-slate-500 leading-snug">
-            Share anything you already have in mind, or go straight into the conversation.
+            Answer all four questions so Hero can meet you where you are.
           </p>
         </div>
       </div>
@@ -72,31 +70,39 @@ export default function PreCallQuestionnaire({
             onChange={(e) => setName(e.target.value)}
             placeholder="Your name"
             required
+            pattern={".*\\S.*"}
+            title="Enter a name with at least one non-space character."
             className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-slate-800 placeholder-slate-400 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/10 font-medium"
           />
         </div>
 
         <fieldset>
           <legend className="block text-slate-700 font-semibold mb-1.5">
-            How are you feeling? <span className="text-slate-500 font-normal">(optional)</span>
+            How are you feeling?
           </legend>
           <div className="flex flex-wrap gap-1.5">
             {MOOD_OPTIONS.map((opt) => {
               const active = mood === opt;
               return (
-                <button
+                <label
                   key={opt}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => setMood(active ? "" : opt)}
-                  className={`px-3 py-1.5 rounded-full text-[11px] font-semibold border transition cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-full text-[11px] font-semibold border transition cursor-pointer focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-cyan-600 ${
                     active
                       ? "bg-gradient-to-r from-cyan-500 to-purple-600 text-white border-transparent shadow-xs"
                       : "bg-white text-slate-600 border-slate-200 hover:border-cyan-400/60"
                   }`}
                 >
+                  <input
+                    type="radio"
+                    name="mood"
+                    value={opt}
+                    checked={active}
+                    onChange={() => setMood(opt)}
+                    required
+                    className="sr-only"
+                  />
                   {opt}
-                </button>
+                </label>
               );
             })}
           </div>
@@ -104,8 +110,7 @@ export default function PreCallQuestionnaire({
 
         <div>
           <label htmlFor="pre-call-2026" className="block text-slate-700 font-semibold mb-1">
-            Something you&apos;re proud of from 2026{" "}
-            <span className="text-slate-400 font-normal">(optional)</span>
+            Something you&apos;re proud of from 2026
           </label>
           <input
             type="text"
@@ -113,14 +118,16 @@ export default function PreCallQuestionnaire({
             value={pride2026}
             onChange={(e) => setPride2026(e.target.value)}
             placeholder="Big or quiet — e.g. staying strong, launching my work..."
+            required
+            pattern={".*\\S.*"}
+            title="Enter something you’re proud of from 2026."
             className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-slate-800 placeholder-slate-400 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/10 font-medium"
           />
         </div>
 
         <div>
           <label htmlFor="pre-call-2027" className="block text-slate-700 font-semibold mb-1">
-            Something you&apos;d like for 2027{" "}
-            <span className="text-slate-400 font-normal">(optional)</span>
+            Something you&apos;d like for 2027
           </label>
           <input
             type="text"
@@ -128,6 +135,9 @@ export default function PreCallQuestionnaire({
             value={pride2027}
             onChange={(e) => setPride2027(e.target.value)}
             placeholder="e.g. Creative freedom, calm mornings, my own company..."
+            required
+            pattern={".*\\S.*"}
+            title="Enter something you’d like for 2027."
             className="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-slate-800 placeholder-slate-400 focus:outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-500/10 font-medium"
           />
         </div>
@@ -136,14 +146,7 @@ export default function PreCallQuestionnaire({
       <p className="text-[11px] text-slate-500">
         When you finish the conversation, your vision board summary is sent to Miro to create your board.
       </p>
-      <div className="pt-2 flex flex-col-reverse sm:flex-row items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={onSkip}
-          className="w-full sm:w-auto text-slate-500 hover:text-slate-800 font-semibold px-4 py-2 rounded-xl text-xs transition cursor-pointer"
-        >
-          Skip and chat
-        </button>
+      <div className="pt-2 flex justify-end">
         <button
           type="submit"
           className="w-full sm:w-auto bg-gradient-to-r from-cyan-500 via-blue-600 to-purple-600 hover:opacity-95 text-white font-bold px-6 py-2.5 rounded-xl text-xs shadow-md shadow-blue-500/20 transition transform hover:scale-[1.01] active:scale-95 cursor-pointer"

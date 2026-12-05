@@ -19,7 +19,8 @@ export default function EmailEntryModal({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    onContinue(email.trim());
+    const address = email.trim();
+    if (address) onContinue(address);
   }
 
   return (
@@ -27,10 +28,7 @@ export default function EmailEntryModal({
       ref={dialog}
       aria-labelledby="email-modal-title"
       aria-describedby="email-modal-description"
-      onCancel={(event) => {
-        event.preventDefault();
-        onContinue("");
-      }}
+      onCancel={(event) => event.preventDefault()}
       className="m-auto max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-md rounded-3xl border border-slate-200 bg-white p-6 text-slate-800 shadow-xl backdrop:bg-slate-900/55 backdrop:backdrop-blur-sm sm:p-8"
     >
       <form onSubmit={handleSubmit} className="space-y-5">
@@ -58,9 +56,6 @@ export default function EmailEntryModal({
         <div className="flex flex-col gap-2">
           <button type="submit" className="rounded-xl bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800">
             Continue
-          </button>
-          <button type="button" onClick={() => onContinue("")} className="rounded-xl px-4 py-2 text-sm font-semibold text-slate-600 hover:bg-slate-50">
-            Continue without email
           </button>
         </div>
       </form>

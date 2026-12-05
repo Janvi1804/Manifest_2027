@@ -2022,7 +2022,12 @@ export default function MirrorChamber() {
     }
   };
 
-  const startCall = async (activeCtx: CeremonyContext = EMPTY_CEREMONY_CONTEXT) => {
+  const startCall = async (activeCtx: CeremonyContext) => {
+    if (!showQuestionnaire || !boardEmail || isCallActiveRef.current ||
+        !activeCtx.user_name || !activeCtx.current_mood || !activeCtx.pride2026 || !activeCtx.pride2027) {
+      return;
+    }
+
     contextRef.current = activeCtx;
     setContext(activeCtx);
 
@@ -2496,7 +2501,6 @@ export default function MirrorChamber() {
               <PreCallQuestionnaire
                 initialContext={EMPTY_CEREMONY_CONTEXT}
                 onSubmitAndStart={(details) => void startCall(details)}
-                onSkip={() => void startCall()}
               />
             )}
             {onboardingStep === "conversation" && messages.length === 0 && (
@@ -2597,6 +2601,7 @@ export default function MirrorChamber() {
       {onboardingStep === "email" && (
         <EmailEntryModal
           onContinue={(email) => {
+            if (!email) return;
             setBoardEmail(email);
             setOnboardingStep("questionnaire");
           }}
