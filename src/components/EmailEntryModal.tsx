@@ -36,7 +36,7 @@ export default function EmailEntryModal({
           <p className="text-xs font-semibold uppercase tracking-wider text-cyan-700">Manifest 2027</p>
           <h2 id="email-modal-title" className="text-2xl font-bold tracking-tight">Add your email</h2>
           <p id="email-modal-description" className="text-sm text-slate-600">
-            Enter an email address to open a prefilled draft after your chat.
+            Your email connects your questionnaire, conversation and vision board to your session. Anyone with the vision board link can view it.
           </p>
         </div>
         <div className="space-y-1.5">

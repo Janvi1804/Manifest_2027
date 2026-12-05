@@ -36,6 +36,10 @@ from config import (
     KOKORO_API_URL, KOKORO_API_KEY, KOKORO_DEFAULT_VOICE,
 )
 from miro_service import create_miro_manifestation_board
+from dashboard_capture import (
+    authorized_session, capture, capture_enabled, publish_miro_view,
+    session_id as dashboard_session_id, sign_session, valid_email,
+)
 
 # Error tracking: fully opt-in via SENTRY_DSN. Without it this is a no-op, so an app with no
 # DSN configured (local dev, or before the team sets one up) behaves exactly as before --
@@ -249,11 +253,69 @@ async def _get_http_session() -> Optional[aiohttp.ClientSession]:
         return _HTTP_SESSION
     return None
 
+DASHBOARD_AGENT = "stt-tts"
+
+
+class DashboardStartRequest(BaseModel):
+    session_id: str
+    email: str
+    answers: Dict[str, Any]
+
+
+@app.post("/api/dashboard/start")
+async def start_dashboard_session(req: DashboardStartRequest):
+    session = dashboard_session_id(req.session_id)
+    email = req.email.strip().lower()
+    if not session or not valid_email(email):
+        return JSONResponse({"error": "A valid session and email are required."}, status_code=400)
+    if not capture_enabled():
+        return {"token": None}
+    if not await capture(DASHBOARD_AGENT, session, "start", email=email, answers=req.answers):
+        return JSONResponse({"error": "Could not save the session. Please retry."}, status_code=503)
+    return {"token": sign_session(session)}
+
+
+class DashboardStatusRequest(BaseModel):
+    session_id: str
+    dashboard_token: str
+    status: str
+
+
+@app.post("/api/dashboard/status")
+async def update_dashboard_status(req: DashboardStatusRequest):
+    session = authorized_session(req.session_id, req.dashboard_token)
+    if not session:
+        return JSONResponse({"error": "Unknown session."}, status_code=403)
+    if req.status not in ("active", "interrupted"):
+        return JSONResponse({"error": "Invalid status."}, status_code=400)
+    if not await capture(DASHBOARD_AGENT, session, "status", status=req.status):
+        return JSONResponse({"error": "Could not update session."}, status_code=503)
+    return {"ok": True}
+
+
+async def save_dashboard_turn(session_id, token, turn_id, user_text, result):
+    session = authorized_session(session_id, token)
+    if not session:
+        return
+    from uuid import uuid4
+    base = turn_id[:75] if turn_id else uuid4().hex
+    messages = [
+        {"id": f"{base}:{role}", "speaker": role, "text": text[:20000]}
+        for role, text in (("user", user_text), ("agent", result.get("hero_response")))
+        if text and text.strip()
+    ]
+    if messages:
+        await capture(DASHBOARD_AGENT, session, "messages", messages=messages)
+    if result.get("is_finished"):
+        await capture(DASHBOARD_AGENT, session, "status", status="completed")
+
+
 class ChatRequest(BaseModel):
     user_message: str = ""
     was_interrupted: bool = False
     interrupted_heard_text: Optional[str] = ""
     turn_id: Optional[str] = None
+    dashboard_token: Optional[str] = None
     current_stage: int = 1
     voice: Optional[str] = DEFAULT_VOICE
     context: Optional[Dict[str, Any]] = None
@@ -265,6 +327,7 @@ class MiroCreateRequest(BaseModel):
     session_id: Optional[str] = None
     board_data: Optional[Dict[str, Any]] = None
     miro_token: Optional[str] = None
+    dashboard_token: Optional[str] = None
 
 
 def _board_revision(board: Dict[str, Any]) -> int:
@@ -277,10 +340,24 @@ async def miro_status():
     return JSONResponse({"miro_configured": bool(MIRO_ACCESS_TOKEN)})
 
 
+async def save_dashboard_board(session, result, token):
+    if result.get("public_view_only") is True:
+        status = "public"
+    else:
+        status = await asyncio.to_thread(publish_miro_view, result["board_id"], token)
+    result["sharing_status"] = status
+    result["public_view_only"] = status == "public"
+    await capture(DASHBOARD_AGENT, session, "board", boardId=result["board_id"],
+                  url=result["view_link"], status=status)
+
+
 @app.post("/api/miro/create")
 async def create_miro_board(req: MiroCreateRequest):
+    dashboard_session = authorized_session(req.session_id, req.dashboard_token)
     token = (req.miro_token or "").strip() or MIRO_ACCESS_TOKEN
     if not token:
+        if dashboard_session:
+            await capture(DASHBOARD_AGENT, dashboard_session, "board", status="failed")
         return JSONResponse(
             {"success": False, "error": "MIRO_ACCESS_TOKEN is not configured."},
             status_code=400,
@@ -292,7 +369,10 @@ async def create_miro_board(req: MiroCreateRequest):
             merged_board: Dict[str, Any] = dict(req.board_data or {})
             if brain:
                 if brain.miro_board_result:
-                    return JSONResponse({"success": True, **brain.miro_board_result})
+                    result = brain.miro_board_result
+                    if dashboard_session:
+                        await save_dashboard_board(dashboard_session, result, token)
+                    return JSONResponse({"success": True, **result})
                 await brain.flush_pending_extractions()
                 submitted_goals = merged_board.get("goals") or {}
                 submitted_is_final = isinstance(submitted_goals, dict) and submitted_goals.get("close") == "covered"
@@ -304,10 +384,14 @@ async def create_miro_board(req: MiroCreateRequest):
                         if value or (brain.is_finished and key in brain.memory.manifestation)
                     })
             result = await create_miro_manifestation_board(merged_board, token)
+            if dashboard_session:
+                await save_dashboard_board(dashboard_session, result, token)
             if brain:
                 brain.miro_board_result = result
             return JSONResponse({"success": True, **result})
     except Exception as e:
+        if dashboard_session:
+            await capture(DASHBOARD_AGENT, dashboard_session, "board", status="failed")
         _report_error("miro", e)
         return JSONResponse({"success": False, "error": str(e)}, status_code=500)
 
@@ -616,6 +700,8 @@ async def _execute_chat_turn(
     session_id: Optional[str],
     extra_fields: Optional[Dict[str, Any]] = None,
     interrupted_heard_text: str = "",
+    dashboard_token: Optional[str] = None,
+    turn_id: Optional[str] = None,
 ) -> JSONResponse:
     """Shared turn execution + metrics logging for /api/chat and /api/voice-turn."""
     t0 = time.perf_counter()
@@ -675,6 +761,7 @@ async def _execute_chat_turn(
     }
     if extra_fields:
         payload.update(extra_fields)
+    await save_dashboard_turn(sess_id, dashboard_token, turn_id, safe_user_message, payload)
     return JSONResponse(payload)
 
 
@@ -690,6 +777,8 @@ async def process_chat_turn(req: ChatRequest):
         audio_duration_sec=req.audio_duration_sec or 0.0,
         session_id=req.session_id,
         interrupted_heard_text=req.interrupted_heard_text or "",
+        dashboard_token=req.dashboard_token,
+        turn_id=req.turn_id,
     )
 
 
@@ -701,10 +790,17 @@ async def process_chat_turn_stream(req: ChatRequest, request: Request):
     turn_id = req.turn_id or f"turn_{uuid.uuid4().hex[:10]}"
     safe_user_message = (req.user_message or "")[:2000]
     http_session = await _get_http_session()
+    dashboard_session = authorized_session(sess_id, req.dashboard_token)
 
     async def event_generator():
         t0 = time.perf_counter()
+        delivered_segments = []
+        finished = False
         try:
+            if dashboard_session and safe_user_message.strip():
+                await capture(DASHBOARD_AGENT, dashboard_session, "messages", messages=[
+                    {"id": f"{turn_id[:75]}:user", "speaker": "user", "text": safe_user_message},
+                ])
             async for ev in brain.stream_turn_async(
                 user_message=safe_user_message,
                 was_interrupted=req.was_interrupted,
@@ -713,6 +809,8 @@ async def process_chat_turn_stream(req: ChatRequest, request: Request):
                 interrupted_heard_text=req.interrupted_heard_text or "",
             ):
                 if ev.get("event") == "segment":
+                    if dashboard_session:
+                        delivered_segments.append(ev["text"])
                     yield f"data: {json.dumps({'event': 'segment', 'turn_id': turn_id, 'session_id': sess_id, 'index': ev['index'], 'text': ev['text'], 'ttft_ms': ev.get('ttft_ms'), 'pause_before_ms': ev.get('pause_before_ms', 0)})}\n\n"
                 elif ev.get("event") == "done":
                     tr = ev["payload"]
@@ -742,12 +840,19 @@ async def process_chat_turn_stream(req: ChatRequest, request: Request):
                         "ttft_ms": ev.get("ttft_ms"),
                         "latency_ms": latency_ms,
                     }
+                    await save_dashboard_turn(sess_id, req.dashboard_token, turn_id, safe_user_message, done_payload)
+                    finished = True
                     yield f"data: {json.dumps(done_payload)}\n\n"
         except asyncio.CancelledError:
             pass
         except Exception as e:
             _report_error("chat_stream", e)
             yield f"data: {json.dumps({'event': 'error', 'turn_id': turn_id, 'error': str(e)})}\n\n"
+        finally:
+            if dashboard_session and not finished and delivered_segments:
+                await asyncio.shield(capture(DASHBOARD_AGENT, dashboard_session, "messages", messages=[
+                    {"id": f"{turn_id[:75]}:partial", "speaker": "agent", "text": " ".join(delivered_segments)[:20000]},
+                ]))
 
     return StreamingResponse(
         event_generator(),
@@ -798,6 +903,8 @@ async def process_voice_turn(
         audio_duration_sec=audio_duration_sec,
         session_id=session_id,
         extra_fields={"empty_speech": False, "user_transcript": cleaned_transcript, "stt_ms": stt_ms},
+        dashboard_token=request.headers.get("x-manifest-session"),
+        turn_id=request.headers.get("x-manifest-turn"),
     )
 
 def _map_to_kokoro_voice(voice_name: str) -> str:

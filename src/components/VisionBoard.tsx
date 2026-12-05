@@ -99,6 +99,7 @@ interface VisionBoardProps {
   email?: string;
   currentStage: number;
   sessionId?: string;
+  dashboardToken?: string | null;
   autoExport?: boolean;
   onBackToCall?: () => void;
 }
@@ -118,6 +119,7 @@ export default function VisionBoard({
   email,
   currentStage,
   sessionId,
+  dashboardToken,
   autoExport = false,
   onBackToCall,
 }: VisionBoardProps) {
@@ -148,6 +150,7 @@ export default function VisionBoard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           session_id: sessionId,
+          dashboard_token: dashboardToken,
           board_data: board,
           miro_token: token,
         }),
@@ -157,6 +160,8 @@ export default function VisionBoard({
         setMiroError(
           data.error || "Could not create Miro board. Check your Miro token."
         );
+      } else if (dashboardToken && data.sharing_status !== "public") {
+        setMiroError("Miro could not confirm public view access. Check the workspace sharing settings, then try again.");
       } else {
         setMiroResult({
           board_id: data.board_id,
@@ -173,7 +178,7 @@ export default function VisionBoard({
       exportInFlight.current = false;
       setIsCreatingMiro(false);
     }
-  }, [board, miroResult, sessionId]);
+  }, [board, dashboardToken, miroResult, sessionId]);
 
   const hasBoardDetails = Boolean(board.pride_2026 || board.pride_2027 || board.movie_scene || board.character_name || board.grounding_story);
   useEffect(() => {

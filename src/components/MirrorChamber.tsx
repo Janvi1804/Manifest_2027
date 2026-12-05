@@ -107,7 +107,7 @@ interface SpeechRecognitionInstanceLike {
 }
 
 function createSessionId(): string {
-  return `sess_${Math.random().toString(36).substring(2, 11)}_${Date.now()}`;
+  return crypto.randomUUID();
 }
 
 function pickBestAlternative(result: SpeechRecognitionResultLike): string {
@@ -193,6 +193,10 @@ export default function MirrorChamber() {
   const [sessionId, setSessionId] = useState<string>("");
   const [boardData, setBoardData] = useState<ManifestationBoardData>({});
   const [boardEmail, setBoardEmail] = useState("");
+  const dashboardTokenRef = useRef<string | null>(null);
+  const startingCallRef = useRef(false);
+  const pendingOnboardingRef = useRef<{ id: string; snapshot: string } | null>(null);
+  const [onboardingError, setOnboardingError] = useState("");
   const [activeTab, setActiveTab] = useState<"call" | "board">("call");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [onboardingStep, setOnboardingStep] = useState<"email" | "questionnaire" | "conversation">("email");
@@ -660,6 +664,7 @@ export default function MirrorChamber() {
       currentTurnAbortControllerRef.current = controller;
 
       const MAX_ATTEMPTS = 3;
+      const turnId = crypto.randomUUID();
       for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
         let timedOut = false;
         const attemptController = new AbortController();
@@ -670,10 +675,10 @@ export default function MirrorChamber() {
           attemptController.abort();
         }, 20000);
         try {
-          const turnId = `turn_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
           const requestBody = JSON.stringify({
             session_id: currentSessionIdRef.current,
             turn_id: turnId,
+            dashboard_token: dashboardTokenRef.current,
             user_message: userMessage,
             was_interrupted: wasInterrupted,
             interrupted_heard_text: wasInterrupted ? lastInterruptedHeardTextRef.current : "",
@@ -1987,15 +1992,37 @@ export default function MirrorChamber() {
   };
 
   const startCall = async (activeCtx: CeremonyContext) => {
-    if (!showQuestionnaire || !boardEmail || isCallActiveRef.current ||
+    if (startingCallRef.current || !showQuestionnaire || !boardEmail || isCallActiveRef.current ||
         !activeCtx.user_name || !activeCtx.current_mood || !activeCtx.pride2026 || !activeCtx.pride2027) {
       return;
     }
 
+    startingCallRef.current = true;
+    setOnboardingError("");
+    unlockSharedAudio();
+    const snapshot = JSON.stringify({ email: boardEmail, answers: activeCtx });
+    if (pendingOnboardingRef.current?.snapshot !== snapshot) {
+      pendingOnboardingRef.current = { id: createSessionId(), snapshot };
+    }
+    const nextId = pendingOnboardingRef.current.id;
+    try {
+      const response = await fetch("/api/dashboard/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: nextId, email: boardEmail, answers: activeCtx }),
+      });
+      if (!response.ok) throw new Error("Session save failed");
+      dashboardTokenRef.current = (await response.json()).token;
+      pendingOnboardingRef.current = null;
+    } catch {
+      setOnboardingError("Could not save this session. Please try starting the call again.");
+      return;
+    } finally {
+      startingCallRef.current = false;
+    }
     contextRef.current = activeCtx;
     setContext(activeCtx);
 
-    const nextId = createSessionId();
     callStartedAtRef.current = Date.now();
     currentSessionIdRef.current = nextId;
     setSessionId(nextId);
@@ -2024,8 +2051,6 @@ export default function MirrorChamber() {
     setIsCallActive(true);
     setCoreState("core-idle");
     updateStatus("Connecting to Hero...", "purple");
-    unlockSharedAudio();
-
     // Let the greeting start while the browser handles microphone access.
     await sendTurn("", false, 0.0, false);
     if (currentSessionIdRef.current === nextId && !isCeremonyFinishedRef.current) {
@@ -2033,7 +2058,22 @@ export default function MirrorChamber() {
     }
   };
 
+  const updateDashboardStatus = (status: "active" | "interrupted") => {
+    if (!dashboardTokenRef.current) return;
+    void fetch("/api/dashboard/status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      keepalive: true,
+      body: JSON.stringify({
+        session_id: currentSessionIdRef.current,
+        dashboard_token: dashboardTokenRef.current,
+        status,
+      }),
+    }).catch(() => {});
+  };
+
   const pauseCall = () => {
+    updateDashboardStatus("interrupted");
     isCallActiveRef.current = false;
     setIsCallActive(false);
     isSessionPausedRef.current = true;
@@ -2074,6 +2114,7 @@ export default function MirrorChamber() {
   };
 
   const resumeCall = () => {
+    updateDashboardStatus("active");
     isCallActiveRef.current = true;
     setIsCallActive(true);
     isSessionPausedRef.current = false;
@@ -2451,6 +2492,7 @@ export default function MirrorChamber() {
                 email={boardEmail}
                 currentStage={currentStage}
                 sessionId={sessionId}
+                dashboardToken={dashboardTokenRef.current}
                 autoExport
                 onBackToCall={() => setActiveTab("call")}
               />
@@ -2462,10 +2504,13 @@ export default function MirrorChamber() {
             className="flex-1 min-h-0 overflow-y-auto p-5 md:p-6 space-y-4"
           >
             {showQuestionnaire && (
-              <PreCallQuestionnaire
-                initialContext={EMPTY_CEREMONY_CONTEXT}
-                onSubmitAndStart={(details) => void startCall(details)}
-              />
+              <>
+                <PreCallQuestionnaire
+                  initialContext={EMPTY_CEREMONY_CONTEXT}
+                  onSubmitAndStart={(details) => void startCall(details)}
+                />
+                {onboardingError && <p role="alert" className="text-sm text-rose-700">{onboardingError}</p>}
+              </>
             )}
             {onboardingStep === "conversation" && messages.length === 0 && (
               <div className="h-full min-h-[220px] flex flex-col items-center justify-center text-center px-6 py-10 space-y-2">
