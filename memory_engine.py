@@ -117,6 +117,13 @@ class LayeredMemory:
             "movie_scene": None,
             "character_name": None,
             "grounding_story": None,
+            "blockers": None,
+            "requests": None,
+            "people": None,
+            "time_energy": None,
+            "thinking_habits": None,
+            "unknowns": None,
+            "emotion_note": None,
         }
 
         if ctx.get("user_name"):
@@ -306,7 +313,8 @@ class LayeredMemory:
             (field, record) for field, record in self.manifestation.items()
             if field != "user_name" and record
         ]
-        target = next(((field, record) for field, record in candidates if old_fact and old_fact.search(record.value)), None)
+        matching = [(field, record) for field, record in candidates if old_fact and old_fact.search(record.value)]
+        target = max(matching, key=lambda item: item[1].source_turn, default=None)
         if target:
             field, record = target
             if counted and is_count_correction:
@@ -335,7 +343,15 @@ class LayeredMemory:
                 return [field]
             corrected = positive
         self.set_manifestation_insight(field, corrected, turn_idx, correction_text, explicit=True, confidence=1.0)
-        return [field]
+        updated = [field]
+        if counted and is_count_correction and field in {"grounding_story", "pride_2026"}:
+            # Both sections may cite the same past event.
+            for other, previous in matching:
+                if other != field and other in {"grounding_story", "pride_2026"}:
+                    value = old_fact.sub(lambda _: counted[1], previous.value, count=1)
+                    self.set_manifestation_insight(other, value, turn_idx, correction_text, explicit=True, confidence=1.0)
+                    updated.append(other)
+        return updated
 
     def add_open_thread(self, topic: str) -> None:
         clean = (topic or "").strip()

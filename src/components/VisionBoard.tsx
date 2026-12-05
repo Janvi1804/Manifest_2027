@@ -103,6 +103,15 @@ interface VisionBoardProps {
   onBackToCall?: () => void;
 }
 
+const FACET_LABELS: Record<string, string> = {
+  meaning_horizon: "Meaning and horizon",
+  people_authority: "People and authority",
+  time_energy: "Time and energy",
+  thinking_habits: "Thinking habits",
+  unknowns_edges: "Unknowns and edges",
+  friction_reality: "Friction and reality",
+};
+
 export default function VisionBoard({
   board,
   userName,
@@ -154,6 +163,7 @@ export default function VisionBoard({
           view_link: data.view_link,
           embed_url: data.embed_url,
           items_created: data.items_created,
+          items_expected: data.items_expected,
         });
       }
     } catch {
@@ -198,6 +208,8 @@ export default function VisionBoard({
     board.character_name && "Future self: " + board.character_name,
     board.movie_scene && "A moment in 2027: " + board.movie_scene,
     board.grounding_story && "What you've already done: " + board.grounding_story,
+    board.blockers && "What might get in the way: " + board.blockers,
+    board.requests && "What you asked for: " + board.requests,
     miroResult?.view_link && "Miro board: " + miroResult.view_link,
   ].filter(Boolean).join("\r\n\r\n");
   const emailDraft = email
@@ -221,6 +233,7 @@ export default function VisionBoard({
               ? "Your 2027 Manifestation Board"
               : `${displayName}'s 2027 Manifestation Board`}
           </h3>
+          {board.partial && <p className="mt-1 text-slate-600">Partial reflection. This board includes what you shared.</p>}
           <p className="text-[11px] text-slate-600 font-medium">
             {board.character_name || "Your 2027 Character"}
             {board.movie_scene ? ` • "${board.movie_scene}"` : ""}
@@ -246,6 +259,22 @@ export default function VisionBoard({
         </a>
       )}
 
+      {Boolean(Object.keys(board.facets || {}).length || board.requests || board.emotion_words?.length) && (
+        <section aria-labelledby="board-context" className="space-y-2 rounded-2xl border border-slate-200 bg-white p-4">
+          <h4 id="board-context" className="font-bold text-slate-800">What came up in our conversation</h4>
+          <dl className="space-y-2">
+            {Object.entries(board.facets || {}).map(([key, value]) => (
+              <div key={key}>
+                <dt className="font-semibold text-slate-700">{FACET_LABELS[key] || key}</dt>
+                <dd className="text-slate-600">{value}</dd>
+              </div>
+            ))}
+            {board.requests && <div><dt className="font-semibold text-slate-700">What you asked for</dt><dd className="text-slate-600">{board.requests}</dd></div>}
+            {Boolean(board.emotion_words?.length) && <div><dt className="font-semibold text-slate-700">How it felt</dt><dd className="text-slate-600">{board.emotion_words?.join(", ")}</dd></div>}
+          </dl>
+        </section>
+      )}
+
       {/* Miro Board Export (shown cleanly when configured, or tucked behind an optional link) */}
       {(miroConfigured === true || miroResult || showMiroSetup) ? (
         <div className="bg-amber-50/70 border border-amber-200/90 rounded-2xl p-4 space-y-3 shadow-xs">
@@ -256,7 +285,9 @@ export default function VisionBoard({
               </span>
               <p role="status" className="text-[11px] text-slate-600 font-medium">
                 {miroResult
-                  ? `Live Miro board created (${miroResult.items_created} items added).`
+                  ? miroResult.items_expected && miroResult.items_created < miroResult.items_expected
+                    ? `Miro saved ${miroResult.items_created} of ${miroResult.items_expected} items. Your full summary is below.`
+                    : `Live Miro board created (${miroResult.items_created} items added).`
                   : isCreatingMiro
                   ? "Creating your board in Miro…"
                   : "Save this Vision Board as an interactive Miro board."}

@@ -24,9 +24,10 @@ def test_correction_updates_only_the_original_board_fact(monkeypatch):
         brain.reconcile_board_before_mirror()
         board = brain.manifestation_data
         assert board["pride_2026"] == "In 2026 I taught two pottery workshops."
-        for field in ("pride_2027", "movie_scene", "grounding_story", "character_name"):
+        for field in ("pride_2027", "movie_scene", "character_name"):
             assert first[field]
             assert board[field] == first[field]
+        assert "two pottery workshops" in board["grounding_story"]
         assert "?" not in events[-1]["payload"]["hero_response"]
 
     asyncio.run(run())
@@ -95,13 +96,9 @@ def test_direct_advice_request_keeps_the_board_facts(monkeypatch):
     brain = HeroBrain({"user_name": "Mira", "pride2027": "Open a ceramics studio."})
     request = "I already teach classes, and I'm asking whether I should try a shared studio or rent my own space."
     board_before = brain.manifestation_data
-    assert "ANSWER DIRECTLY" in brain._assess_conversation_leadership(request, board_before)["action_line"]
-    monkeypatch.setattr(brain, "_query_llm_sync", lambda *args: (
-        "I'd try a shared studio first. It gives you a way to test demand before taking on a full lease. What did you like about 2026?",
-        "gemini",
-    ))
+    assert "no advice" in brain._assess_conversation_leadership(request, board_before)["action_line"]
     reply = brain.process_turn(request)
-    assert reply["hero_response"].startswith("I'd try a shared studio")
+    assert "board" in reply["hero_response"] and "full lease" not in reply["hero_response"]
     assert "?" not in reply["hero_response"]
     for field in ("pride_2026", "pride_2027", "movie_scene", "character_name", "grounding_story"):
         assert reply["manifestation_board"][field] == board_before[field]
@@ -112,7 +109,7 @@ def test_direct_advice_request_keeps_the_board_facts(monkeypatch):
     monkeypatch.setattr(brain, "_query_llm_async", full_answer)
 
     async def streamed_response():
-        events = [event async for event in brain.stream_turn_async(request)]
+        events = [event async for event in brain.stream_turn_async("What is Manifest 2027 for?")]
         assert [event["event"] for event in events] == ["segment", "done"]
         assert events[-1]["payload"]["source"] == "groq"
         assert events[0]["text"] == events[-1]["payload"]["hero_response"]
@@ -120,7 +117,7 @@ def test_direct_advice_request_keeps_the_board_facts(monkeypatch):
     asyncio.run(streamed_response())
 
 
-def test_explicit_miro_handoff_closes_without_another_confirmation(monkeypatch):
+def test_explicit_miro_handoff_invites_grounding_then_respects_partial_close(monkeypatch):
     monkeypatch.setattr(brain_mod, "GEMINI_API_KEY", "")
     monkeypatch.setattr(brain_mod, "GROQ_API_KEY", "")
     context = {"pride2027": "Open a ceramics studio."}
@@ -130,13 +127,71 @@ def test_explicit_miro_handoff_closes_without_another_confirmation(monkeypatch):
         brain = HeroBrain(context)
         events = [event async for event in brain.stream_turn_async(message)]
         assert [event["event"] for event in events] == ["segment", "done"]
+        assert not events[-1]["payload"]["is_finished"]
+        assert "already done" in events[0]["text"]
+        events = [event async for event in brain.stream_turn_async("Please finish anyway.")]
         assert events[-1]["payload"]["is_finished"]
+        assert events[1]["pause_before_ms"] == 2000
+        assert events[-1]["payload"]["manifestation_board"]["partial"]
         assert events[-1]["payload"]["manifestation_board"]["pride_2027"] == context["pride2027"]
         assert (await HeroBrain(context).process_turn_async("How do I create a Miro board?"))["is_finished"] is False
 
     asyncio.run(run())
-    assert HeroBrain(context).process_turn(message)["is_finished"]
+    assert not HeroBrain(context).process_turn(message)["is_finished"]
     assert not HeroBrain(context).process_turn("Don't make my Miro board yet.")["is_finished"]
+
+
+def test_seven_goals_keep_the_future_scene_and_corrected_past_story_separate(monkeypatch):
+    monkeypatch.setattr(brain_mod, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(brain_mod, "GROQ_API_KEY", "")
+    brain = HeroBrain({
+        "user_name": "Asha", "pride2026": "I led the community library opening.",
+        "pride2027": "Run a creative studio and be home for dinner.",
+    })
+    opening = brain.process_turn("")
+    assert "I'm Hero." in opening["hero_response"]
+    assert "library" in opening["hero_response"]
+    assert "emotional spectrum" not in opening["hero_response"]
+    assert "vision board" in HeroBrain().process_turn("What is Manifest 2027 for?")["hero_response"]
+    scene = brain.process_turn(
+        "The room is bright. I'm running a design meeting and everyone has a say. Call this chapter The Quiet Builder."
+    )["manifestation_board"]
+    assert "design meeting" in scene["movie_scene"]
+    assert scene["character_name"] == "The Quiet Builder"
+    assert scene["pride_2027"] == "Run a creative studio and be home for dinner."
+    assert not scene["grounding_story"]
+    brain.process_turn("I'm worried the studio will cost too much. What should I do about the rent?")
+    assert brain.memory.open_threads
+    assert "worried" in brain.manifestation_data["emotion_words"]
+    general = brain.process_turn("I am very hardworking and care a lot about my team.")
+    assert not general["manifestation_board"]["grounding_story"]
+    mirror = brain.process_turn(
+        "In 2026 I led four volunteers through the library opening. I called each one, split the jobs, and we opened Saturday."
+    )
+    assert mirror["stage_name"] == "MIRROR"
+    assert "four volunteers" in mirror["hero_response"]
+    corrected = brain.process_turn("Correction: I led three volunteers, not four.")
+    saved = corrected["manifestation_board"]["grounding_story"]
+    assert "three volunteers" in saved and "four volunteers" not in saved
+    assert saved.rstrip(".") in corrected["hero_response"]
+    final = brain.process_turn("Yes, please finish.")
+    assert final["hero_response"] == CEREMONIAL_CLOSE_STATEMENT
+    assert final["manifestation_board"]["grounding_story"] == saved
+    assert final["manifestation_board"]["partial"] is False
+    assert set(final["manifestation_board"]["goals"].values()) == {"covered"}
+
+
+def test_deadline_offers_grounding_then_closes_as_partial(monkeypatch):
+    monkeypatch.setattr(brain_mod, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(brain_mod, "GROQ_API_KEY", "")
+    brain = HeroBrain({"pride2027": "More time to write."})
+    brain.process_turn("")
+    brain.context["elapsed_seconds"] = 480
+    assert "already done" in brain.process_turn("")["hero_response"]
+    brain.context["elapsed_seconds"] = 540
+    done = brain.process_turn("")
+    assert done["is_finished"] and done["hero_response"].endswith(CEREMONIAL_CLOSE_STATEMENT)
+    assert done["manifestation_board"]["partial"]
 
 
 def test_seven_observed_live_extraction_defects():

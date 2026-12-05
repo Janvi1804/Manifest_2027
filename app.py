@@ -27,7 +27,7 @@ import uvicorn
 import edge_tts
 import aiohttp
 
-from brain import HeroBrain
+from brain import GROUNDING_INVITATION, SCENE_INVITATION, HeroBrain
 from memory_engine import detect_language_style
 from config import (
     DEFAULT_VOICE, HINDI_VOICE, FEMALE_VOICE, CEREMONIAL_CLOSE_STATEMENT,
@@ -289,7 +289,13 @@ async def create_miro_board(req: MiroCreateRequest):
                 if brain.miro_board_result:
                     return JSONResponse({"success": True, **brain.miro_board_result})
                 await brain.flush_pending_extractions()
-                merged_board.update({key: value for key, value in brain.manifestation_data.items() if value})
+                submitted_goals = merged_board.get("goals") or {}
+                if brain.is_finished or not isinstance(submitted_goals, dict) or submitted_goals.get("close") != "covered":
+                    snapshot = brain.manifestation_data
+                    merged_board.update({
+                        key: value for key, value in snapshot.items()
+                        if value or (brain.is_finished and key in brain.memory.manifestation)
+                    })
             result = await create_miro_manifestation_board(merged_board, token)
             if brain:
                 brain.miro_board_result = result
@@ -541,7 +547,9 @@ def _get_or_restore_brain(
         brain = HeroBrain(context=context or {})
         if context and isinstance(context.get("manifestation_board"), dict):
             for k, v in context["manifestation_board"].items():
-                if k in brain.memory.manifestation and v:
+                if k in brain.memory.manifestation and isinstance(v, str) and v:
+                    if k == "grounding_story" and not brain._has_grounding_evidence(v):
+                        continue
                     brain.memory.set_manifestation_insight(
                         k, str(v), turn_idx=0, snippet="session restore", explicit=True, confidence=0.9
                     )
@@ -560,14 +568,22 @@ def _get_or_restore_brain(
                     brain.memory.record_turn(spk, txt)
                     if spk == "hero" and txt.rstrip().endswith("?"):
                         brain._last_substantive_question = txt.strip()
+                        if txt.endswith((GROUNDING_INVITATION, SCENE_INVITATION)) and txt.startswith("We can wrap up."):
+                            brain.asked_for_finish_evidence = True
+                            brain.close_requested = True
+                        if txt.endswith(GROUNDING_INVITATION) and txt.startswith("We can wrap up soon."):
+                            brain.asked_for_finish_evidence = True
+                            brain.close_requested = True
             if any(turn["speaker"] == "hero" for turn in brain.history):
                 if current_stage == 6:
                     brain.phase = "MIRROR"
                     brain.mirror_text_sent = True
+                    brain.mirror_snapshot = brain.memory.export_manifestation_dict()
                 elif current_stage == 7:
                     brain.phase = "DONE"
                     brain.mirror_text_sent = True
                     brain.is_finished = True
+                    brain.mirror_snapshot = brain.memory.export_manifestation_dict()
         SESSION_STORE[sess_id] = brain
     else:
         brain = SESSION_STORE[sess_id]
@@ -685,7 +701,7 @@ async def process_chat_turn_stream(req: ChatRequest, request: Request):
                 interrupted_heard_text=req.interrupted_heard_text or "",
             ):
                 if ev.get("event") == "segment":
-                    yield f"data: {json.dumps({'event': 'segment', 'turn_id': turn_id, 'session_id': sess_id, 'index': ev['index'], 'text': ev['text'], 'ttft_ms': ev.get('ttft_ms')})}\n\n"
+                    yield f"data: {json.dumps({'event': 'segment', 'turn_id': turn_id, 'session_id': sess_id, 'index': ev['index'], 'text': ev['text'], 'ttft_ms': ev.get('ttft_ms'), 'pause_before_ms': ev.get('pause_before_ms', 0)})}\n\n"
                 elif ev.get("event") == "done":
                     tr = ev["payload"]
                     latency_ms = round((time.perf_counter() - t0) * 1000, 1)
@@ -775,12 +791,12 @@ async def process_voice_turn(
 def _map_to_kokoro_voice(voice_name: str) -> str:
     """Map UI/Edge-TTS voice identifiers to Kokoro-82M voice IDs."""
     v = (voice_name or "").lower()
-    if any(k in v for k in ("ava", "neerja", "aria", "jenny", "female", "af_", "bf_")):
+    if re.fullmatch(r"(?:af|am|bf|bm)_[a-z]+", v):
+        return v
+    if any(k in v for k in ("ava", "neerja", "aria", "jenny", "female")):
         return "af_heart"
-    if "prabhat" in v or "andrew" in v or "brian" in v or "male" in v:
+    if any(k in v for k in ("prabhat", "andrew", "brian", "male")):
         return "am_michael"
-    if any(v.startswith(p) for p in ("af_", "am_", "bf_", "bm_")):
-        return voice_name
     return KOKORO_DEFAULT_VOICE
 
 
@@ -868,13 +884,16 @@ async def generate_tts(
     if is_hindi_or_hinglish:
         edge_voice_name = "hi-IN-SwaraNeural" if ("ava" in voice_name.lower() or "female" in voice_name.lower()) else "hi-IN-MadhurNeural"
     else:
-        edge_voice_name = "en-US-JennyNeural" if "ava" in voice_name.lower() else voice_name
+        edge_voice_name = "en-US-JennyNeural" if (
+            "ava" in voice_name.lower() or re.fullmatch(r"(?:af|am|bf|bm)_[a-z]+", voice_name.lower())
+        ) else voice_name
     rate_val = rate if (rate and rate != "+0%") else "+6%"
     pitch_val = pitch if (pitch and pitch != "+0Hz") else "+3Hz"
     use_orpheus = (not is_hindi_or_hinglish) and (not KOKORO_API_URL) and USE_GROQ_ORPHEUS and GROQ_API_KEY and time.time() >= _ORPHEUS_COOLDOWN_UNTIL
     provider_tag = "kokoro" if KOKORO_API_URL else ("groq-orpheus" if use_orpheus else "edge")
     
-    cache_key = f"{provider_tag}_{edge_voice_name}_{rate_val}_{pitch_val}_{text.strip()}"
+    cache_voice = _map_to_kokoro_voice(voice_name) if provider_tag == "kokoro" else edge_voice_name
+    cache_key = f"{provider_tag}_{cache_voice}_{rate_val}_{pitch_val}_{text.strip()}"
     if cache_key in TTS_CACHE:
         cached_bytes = TTS_CACHE[cache_key]
         cached_mime = "audio/wav" if cached_bytes[:4] == b"RIFF" else "audio/mpeg"
@@ -950,56 +969,77 @@ async def generate_tts(
             if owns_session:
                 await session.close()
     
-    async def _stream_and_cache():
-        """Try Kokoro TTS HTTP stream first when configured, falling back to Edge-TTS."""
-        chunks = []
-
-        if KOKORO_API_URL:
-            kokoro_voice = _map_to_kokoro_voice(voice_name)
-            kokoro_speed = _rate_to_kokoro_speed(rate_val)
-            req_headers = {"Content-Type": "application/json"}
-            if KOKORO_API_KEY:
-                req_headers["Authorization"] = f"Bearer {KOKORO_API_KEY}"
-            session = await _get_http_session()
-            owns_session = session is None
-            if owns_session:
-                session = aiohttp.ClientSession()
-            kokoro_endpoint = (
-                KOKORO_API_URL
-                if KOKORO_API_URL.endswith("/audio/speech")
-                else (
-                    f"{KOKORO_API_URL}/audio/speech"
-                    if KOKORO_API_URL.endswith("/v1/openai") or KOKORO_API_URL.endswith("/v1")
-                    else f"{KOKORO_API_URL}/v1/audio/speech"
-                )
+    async def _stream_kokoro():
+        kokoro_voice = _map_to_kokoro_voice(voice_name)
+        kokoro_speed = _rate_to_kokoro_speed(rate_val)
+        req_headers = {"Content-Type": "application/json"}
+        if KOKORO_API_KEY:
+            req_headers["Authorization"] = f"Bearer {KOKORO_API_KEY}"
+        session = await _get_http_session()
+        owns_session = session is None
+        if owns_session:
+            session = aiohttp.ClientSession()
+        kokoro_endpoint = (
+            KOKORO_API_URL
+            if KOKORO_API_URL.endswith("/audio/speech")
+            else (
+                f"{KOKORO_API_URL}/audio/speech"
+                if KOKORO_API_URL.endswith("/v1/openai") or KOKORO_API_URL.endswith("/v1")
+                else f"{KOKORO_API_URL}/v1/audio/speech"
             )
-            kokoro_model = "hexgrad/Kokoro-82M" if "deepinfra.com" in KOKORO_API_URL.lower() else "kokoro"
-            try:
-                async with session.post(
-                    kokoro_endpoint,
-                    headers=req_headers,
-                    json={
-                        "model": kokoro_model,
-                        "input": text.strip(),
-                        "voice": kokoro_voice,
-                        "response_format": "mp3",
-                        "speed": kokoro_speed,
-                    },
-                    timeout=aiohttp.ClientTimeout(total=8.0, connect=3.0),
-                ) as resp:
-                    if resp.status == 200:
-                        async for data in resp.content.iter_chunked(4096):
-                            if data:
-                                chunks.append(data)
-                                yield data
-                    else:
-                        print(f"[Kokoro TTS HTTP {resp.status}] falling back to Edge-TTS")
-            except Exception as ke:
-                print(f"[Kokoro TTS Error] {ke} — falling back to Edge-TTS")
-            finally:
-                if owns_session:
-                    await session.close()
+        )
+        kokoro_model = "hexgrad/Kokoro-82M" if "deepinfra.com" in KOKORO_API_URL.lower() else "kokoro"
+        try:
+            async with session.post(
+                kokoro_endpoint,
+                headers=req_headers,
+                json={
+                    "model": kokoro_model,
+                    "input": text.strip(),
+                    "voice": kokoro_voice,
+                    "response_format": "mp3",
+                    "speed": kokoro_speed,
+                },
+                timeout=aiohttp.ClientTimeout(total=8.0, connect=3.0),
+            ) as resp:
+                if resp.status == 200:
+                    async for data in resp.content.iter_chunked(4096):
+                        if data:
+                            yield data
+                else:
+                    print(f"[Kokoro TTS HTTP {resp.status}] falling back to Edge-TTS")
+        except Exception as ke:
+            print(f"[Kokoro TTS Error] {ke} — falling back to Edge-TTS")
+        finally:
+            if owns_session:
+                await session.close()
 
+
+    if KOKORO_API_URL:
+        stream = _stream_kokoro()
+        first_chunk = await anext(stream, None)
+        if first_chunk:
+            async def _kokoro_response():
+                chunks = [first_chunk]
+                try:
+                    yield first_chunk
+                    async for data in stream:
+                        chunks.append(data)
+                        yield data
+                finally:
+                    await stream.aclose()
+                if len(TTS_CACHE) < 200:
+                    TTS_CACHE[cache_key] = b"".join(chunks)
+
+            return StreamingResponse(
+                _kokoro_response(), media_type="audio/mpeg",
+                headers={"Cache-Control": "no-cache", "X-TTS-Provider": "kokoro", "X-TTS-Cache": "MISS"},
+            )
+        provider_tag = "edge"
+        cache_key = f"edge_{edge_voice_name}_{rate_val}_{pitch_val}_{text.strip()}"
+
+    async def _stream_and_cache():
+        chunks = []
         if not chunks:
             try:
                 is_multilingual = "Multilingual" in (edge_voice_name or "")

@@ -54,12 +54,13 @@ def test_conversation_first_no_forced_interview():
     assert "2026" in " ".join(brain.memory.rejected_topics).lower()
     assert r3["hero_response"].strip()
 
-    # Turn 4: Wrap up & confirm -> clean mirror + ceremonial close
+    # Turn 4: An early wrap-up invites one last real story and respects an explicit exit.
     r4 = brain.process_turn("Let's wrap up and create my board.")
-    assert r4["current_stage"] == 6
-    r5 = brain.process_turn("Yes, ready.")
-    assert r5["hero_response"] == CEREMONIAL_CLOSE_STATEMENT
+    assert not r4["is_finished"] and "already done" in r4["hero_response"]
+    r5 = brain.process_turn("Please finish anyway.")
+    assert r5["hero_response"].endswith(CEREMONIAL_CLOSE_STATEMENT)
     assert r5["is_finished"] is True
+    assert r5["manifestation_board"]["partial"] is True
 
 
 def test_extraction_guards_negative_and_ordinary_events():

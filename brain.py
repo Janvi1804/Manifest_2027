@@ -53,6 +53,28 @@ _FILLER_RE = re.compile(
     re.IGNORECASE,
 )
 
+MANIFEST_2027_KNOWLEDGE = (
+    "Manifest 2027 is a short reflection call. We look back at what mattered in 2026, "
+    "picture what the person wants for 2027 and who they are in that scene, then find one real "
+    "moment from their life that shows that quality is already theirs. We use their words "
+    "to reflect it back and create a personal vision board. This first call is for reflection and discovery."
+)
+GROUNDING_INVITATION = "When have you already done something that reminds you of this version of yourself?"
+SCENE_INVITATION = "If 2027 were a movie, what's one moment you'd want to see?"
+_FUTURE_FRAME = re.compile(r"\b(?:imagine|picture|movie scene|in 2027|next year|if i|if we|would|will|want to)\b", re.I)
+_PAST_ACTION = re.compile(
+    r"\b(?:i|we)\s+(?:already\s+|personally\s+)?(?:led|taught|built|made|ran|opened|called|asked|"
+    r"helped|organized|organised|finished|completed|shipped|wrote|started|saved|split|kept|took|"
+    r"chose|brought|held|reached|changed|fixed|showed|worked|stood|handled|found|gave|got|went|"
+    r"spoke|decided|practiced|practised|created|managed|coordinated|supported|listened|stayed)\b", re.I
+)
+_EVENT_DETAIL = re.compile(
+    r"\b(?:in 20(?:[01]\d|2[0-6])|last (?:year|week|month)|years ago|when|once|on (?:a |the )?"
+    r"(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|"
+    r"after|before|until|then|ended up|so that|so we|and we|which meant|even though|"
+    r"every weekend|(?:\d{1,3}|one|two|three|four|five|six) (?:people|volunteers?|classes|workshops?|students?))\b", re.I
+)
+
 # Quota-aware provider cooldowns (prevents 429 retry storms across requests)
 _PROVIDER_COOLDOWN_UNTIL: Dict[str, float] = {"gemini": 0.0, "groq": 0.0}
 _PROVIDER_LAST_ERROR: Dict[str, Dict[str, Any]] = {}
@@ -128,7 +150,7 @@ def strip_speech_fillers(text: str) -> str:
     return cleaned
 
 
-HERO_PERSONA_BLOCK = """You are Hero, an AI companion for Manifest 2027. Talk like a thoughtful friend in everyday English. Use "I" when reacting and "you" when talking about their life. Stay honest about being AI and never invent personal experiences.
+HERO_PERSONA_BLOCK = """You are Hero, an AI companion. Talk like a thoughtful friend in everyday English. Say "we" for what you're doing together and "you" for their life. Stay honest about being AI and never invent personal experiences.
 
 PURPOSE & JOURNEY:
 - Your purpose is to help people reflect on their experiences, discover what matters to them, and develop a personally meaningful vision for 2027.
@@ -144,8 +166,8 @@ CONVERSATIONAL STYLE & LEADERSHIP:
 - Stick strictly to the actual facts the user gave. Never invent struggles they didn't mention (e.g., if they said financially it was a good year, do not say they struggled to keep a business afloat). If an utterance is garbled or doesn't make sense in context, NEVER guess or invent a lifestyle/emotional meaning — politely ask them to repeat it while keeping the current topic.
 - Never get stuck paraphrasing the same struggle or emotion across turns. Once a point is understood, offer a fresh angle or transition naturally toward 2027, an everyday scene, future identity, or real proof.
 - Avoid repetitive poetic clichés ("mental static", "clearing the slate", "survival mode", "room to breathe", "background hum", "redirecting energy") and generic filler ("That makes sense", "I hear you", "No small thing"). Use clear, warm, specific, everyday language with natural length variation.
-- Answer direct questions and requests for opinions thoughtfully and directly. Never invent specific goals for the user; keep suggestions as gentle options until they accept them.
-- Lead with the answer when they ask for help, options, a comparison, or a recommendation. Give the number of options they ask for and use the facts they shared. Avoid opening with a generic empathy line or asking another question before helping. Continue discussing the latest topic unless the user asks to move on.
+- Answer questions about this conversation clearly. If they ask for coaching, plans, prices or recommendations, reflect the concern and offer to stay with it or return to what they were picturing. Offer a pattern you noticed or a board idea in their words. Never switch into problem-solving.
+- A future image is never evidence of a past event. If someone gives a general claim, ask for one time it happened and wait for their story. If they digress, engage with the detour before offering to return. A short reaction with no question is often enough.
 - Allow uncertainty, humor, disagreement, corrections, and topic changes without defensiveness. Never repeat a rejected or already-answered topic, and avoid repeating their name every turn.
 - Never assume or project feelings on a simple greeting (like "Hi, I'm Rahul") — keep greetings warm, simple, and grounded only in what they actually said."""
 
@@ -159,9 +181,11 @@ class HeroBrain:
 
         self.phase = "CONVERSATION"  # CONVERSATION -> MIRROR -> DONE
         self.skipped_fields: set = set()
-        self.mirror_turns = 0
         self.mirror_text_sent = False
         self.current_stage = 1
+        self.asked_for_finish_evidence = False
+        self.close_requested = False
+        self.mirror_snapshot: Optional[Dict[str, str]] = None
         self.miro_board_result: Optional[Dict[str, Any]] = None
         self.miro_board_lock = asyncio.Lock()
 
@@ -206,19 +230,54 @@ class HeroBrain:
 
     @property
     def manifestation_data(self) -> Dict[str, Any]:
-        exported = self.memory.export_manifestation_dict()
-        exported["blockers"] = ""
+        exported = dict(self.mirror_snapshot or self.memory.export_manifestation_dict())
         exported["emotion_words"] = self._derive_emotion_words()
         exported["provenance"] = self.memory.export_provenance()
+        exported["goals"] = self._goal_status(exported)
+        exported["partial"] = self.is_finished and any(
+            exported["goals"][goal] != "covered"
+            for goal in ("pride_2026", "pride_2027", "scene_and_character", "grounding")
+        )
+        exported["facets"] = {
+            key: value for key, value in {
+                "meaning_horizon": exported.get("pride_2027"),
+                "people_authority": exported.get("people"),
+                "time_energy": exported.get("time_energy"),
+                "thinking_habits": exported.get("thinking_habits"),
+                "unknowns_edges": exported.get("unknowns"),
+                "friction_reality": exported.get("blockers"),
+            }.items() if value
+        }
         return exported
 
+    def _goal_status(self, facts: Dict[str, Any]) -> Dict[str, str]:
+        def status(*fields: str) -> str:
+            missing = [field for field in fields if not facts.get(field)]
+            if not missing:
+                return "covered"
+            return "declined" if all(field in self.skipped_fields for field in missing) else "open"
+
+        return {
+            "open": "covered" if any(turn["speaker"] == "hero" for turn in self.history) else "open",
+            "pride_2026": status("pride_2026"),
+            "pride_2027": status("pride_2027"),
+            "scene_and_character": status("movie_scene", "character_name"),
+            "grounding": status("grounding_story"),
+            "mirror": "covered" if self.mirror_text_sent else "open",
+            "close": "covered" if self.is_finished else "open",
+        }
+
+    @staticmethod
+    def _has_grounding_evidence(text: str) -> bool:
+        return bool(
+            len(text.split()) >= 6 and not _FUTURE_FRAME.search(text)
+            and _PAST_ACTION.search(text)
+            and (_EVENT_DETAIL.search(text) or len(_PAST_ACTION.findall(text)) > 1)
+        )
+
     def _derive_emotion_words(self) -> List[str]:
-        words: List[str] = []
-        for t in self.trajectory:
-            lbl = (t.get("emotion_label") or "").split("&")[0].strip()
-            if lbl and lbl not in words:
-                words.append(lbl)
-        return words[:4]
+        explicit = (self.mirror_snapshot or self.memory.export_manifestation_dict()).get("emotion_note", "")
+        return [word.strip() for word in explicit.split(",") if word.strip()][:4]
 
     def _sync_user_name_from_memory(self) -> None:
         rec = self.memory.manifestation.get("user_name")
@@ -284,15 +343,17 @@ class HeroBrain:
 
     def _build_opening_greeting(self) -> str:
         name = self.user_name
-        mood = (self.context.get("current_mood") or "").strip()
-        p27 = (self.context.get("pride2027") or "").strip()
-        if name and p27:
-            return f"Hey {name}, glad you're here. I saw you mentioned {p27} for 2027 — how are things feeling today?"
-        if name and mood:
-            return f"Hey {name}, good to have you here. Sounds like today feels a bit {mood.lower()} — what's on your mind?"
-        if name:
-            return f"Hey {name}, good to have you here. What's been on your mind lately?"
-        return "Hey, I'm Hero. Good to have you here — what's on your mind today?"
+        greeting = f"Hey {name}, I'm Hero." if name else "Hey, I'm Hero."
+        purpose = "We have a few minutes to dream out loud about your 2027."
+        facts = self.memory.export_manifestation_dict()
+        prior = facts.get("pride_2026", "").strip().rstrip(".!?")
+        if prior:
+            prior = re.sub(r"^I\s+", "you ", prior)
+            if len(prior.split()) <= 15:
+                return f"{greeting} {purpose} {prior[0].upper() + prior[1:]}. What part of that stayed with you?"
+        if facts.get("pride_2027"):
+            return f"{greeting} {purpose} What drew you to the version of 2027 you wrote about?"
+        return f"{greeting} {purpose} What's on your mind today?"
 
     @staticmethod
     def _is_not_ready_or_correction(user_msg: str) -> bool:
@@ -315,6 +376,7 @@ class HeroBrain:
             "ready to finish", "ready to close", "let's close", "lets close",
             "close this session", "finish this", "we are done", "we're done",
             "that's all", "end session", "create my board", "ready for my board",
+            "let's stop here", "i want to stop", "stop the call", "end the call", "i'm done",
             "bas itna hi", "ho gaya",
         )
         if any(p in msg_l for p in close_phrases):
@@ -347,6 +409,15 @@ class HeroBrain:
             r"|\b(?:what do you think|what would you (?:do|suggest)|i'm asking|i am asking|whether i should|"
             r"should i|give me|help me (?:choose|decide|compare|figure)|please (?:compare|explain|recommend|suggest)|"
             r"stick to (?:my|the) (?:question|topic))\b",
+            user_msg.lower().replace("’", "'"),
+        ))
+
+    @staticmethod
+    def _wants_coaching(user_msg: str) -> bool:
+        return bool(re.search(
+            r"\b(?:what should i do|should i|whether i should|which would you|give me (?:\w+ )?options|"
+            r"help me (?:choose|decide|plan)|please (?:compare|recommend)|"
+            r"how (?:do|should|can) i (?:fix|solve|plan|afford)|recommendation)\b",
             user_msg.lower().replace("’", "'"),
         ))
 
@@ -470,8 +541,12 @@ class HeroBrain:
         journey_line = (
             f"{active_ctx}\n"
             f"Journey state — explored: {', '.join(explored_list) if explored_list else 'none yet'} | "
-            f"unexplored: {', '.join(not_explored_list) if not_explored_list else 'ready for mirror summary'}."
+            f"unexplored: {', '.join(not_explored_list) if not_explored_list else 'ready for mirror summary'}.\n"
+            f"Seven goal statuses: {self._goal_status(board_now)}. "
+            "Follow what matters to them. Treat covered goals as evidence you can build on, and never read this list out."
         )
+        if self._elapsed_seconds() >= 480:
+            journey_line += "\nTime is short. Skip optional depth. Prioritize one concrete grounding event and leave space to reflect and close."
 
         # 2. Detect conversational signals from current turn & recent history
         is_clarify_req = self._is_clarification_request(user_msg)
@@ -532,11 +607,12 @@ class HeroBrain:
             action_line = (
                 "Conversational action: EXPLAIN & INITIATE — Briefly explain Manifest 2027 (reflecting on 2026, shaping what you want for 2027, and creating a personal manifestation board) in 1–2 clear sentences, then invite them to share how 2026 has been or what's on their mind."
             )
+        elif self._wants_coaching(user_msg):
+            action_line = "Reflect the specific concern and let them decide whether to stay there or return to their vision. Use no advice or action plan."
         elif self._wants_direct_answer(user_msg) and not is_progression_req:
             action_line = (
-                "Conversational action: ANSWER DIRECTLY — Start with the actual answer or recommendation. "
-                "If they asked for options, give distinct, practical choices and state the relevant trade-off. "
-                "Use details they already gave and leave the board prompts aside for this turn."
+                "Conversational action: ANSWER DIRECTLY — Answer their question about the reflection in plain English. "
+                "Use details they already gave and stay with the current topic."
             )
         elif is_progression_req:
             action_line = (
@@ -617,7 +693,7 @@ class HeroBrain:
         )
 
         return (
-            f"{sys_block}CONTEXT:\n"
+            f"{sys_block}ABOUT MANIFEST 2027:\n{MANIFEST_2027_KNOWLEDGE}\n\nCONTEXT:\n"
             f"Today's date: {today_str}\n"
             f"User name: {self.user_name or 'Unknown (do not force asking unless natural)'}\n"
             f"Language to respond in: {lang_hint}\n"
@@ -631,6 +707,7 @@ class HeroBrain:
             f"Relevant narrative memory: {narrative_str}\n"
             "Where earlier messages disagree with an explicit correction, use the corrected fact.\n"
             f"Open threads: {threads_str}\n"
+            "Let the current detour land first. On a natural transition, offer to revisit one open thread or move on.\n"
             f"Rejected topics (NEVER re-ask): {rejected_str}\n"
             f"{'Relevant earlier turns: ' + recalled_str + chr(10) if recalled_str else ''}"
             f"{'Earlier summary: ' + earlier_str + chr(10) if earlier_str else ''}"
@@ -857,7 +934,7 @@ class HeroBrain:
             return "Sorry about that — could you tell me what you'd like me to clarify?"
         if self._wants_direct_answer(user_msg):
             if any(p in msg_l for p in ("what this is about", "what is this", "manifest 2027", "how does this work", "what is this about")):
-                return "Manifest 2027 is a relaxed space to talk through what you're proud of from 2026 and what you want 2027 to feel like, and we turn it into a personal reflection board when you're ready."
+                return MANIFEST_2027_KNOWLEDGE
             if msg_l in {"can we keep it casual?", "can we just chat?", "can we just talk?"}:
                 return "Of course. We can just chat and take it from there."
             return "I'm having trouble getting you a proper answer right now. Give me a moment and try that again."
@@ -919,8 +996,37 @@ class HeroBrain:
         ):
             return
 
+        signals = {
+            "blockers": r"\b(?:worried|afraid|scared|concerned|too expensive|can't afford|holding me back|get in the way)\b",
+            "people": r"\b(?:my (?:team|mentor|collaborator|partner|colleague|friend|sister|brother) |work with |ask .{2,40} for help\b)",
+            "time_energy": r"\b(?:my energy|time to spare|hours? a week|after work|before work|i have time|too tired|home for dinner)\b",
+            "thinking_habits": r"\b(?:i (?:tend to|like to|prefer to|usually) (?:test|build|think|try|work|start|collaborate))\b",
+            "unknowns": r"\b(?:i (?:don't|do not) know (?:if|whether|how)|i'm not sure (?:if|whether|how)|i need to learn)\b",
+        }
+        for field, pattern in signals.items():
+            sentence = next((part for part in re.split(r"(?<=[.!?])\s+", clean)
+                             if re.search(pattern, part, re.I) and not part.endswith("?")), None)
+            if sentence:
+                self.memory.set_manifestation_insight(field, sentence, turn_idx, sentence)
+                if field == "blockers":
+                    self.memory.add_open_thread(sentence)
+        if re.search(r"^(?:before that|by the way|quick detour)\b", clean, re.I):
+            self.memory.add_open_thread(clean)
+        feeling = re.search(
+            r"\b(?:i feel|i felt|i am feeling|i'm feeling|i'm)\s+(?:a bit |really |so )?"
+            r"(anxious|worried|scared|relieved|sad|excited|happy|proud|overwhelmed|tired|hopeful|calm|angry|frustrated)\b",
+            clean.lower().replace("’", "'"),
+        )
+        if feeling:
+            words = self.memory.export_manifestation_dict().get("emotion_note", "").split(", ")
+            words = [word for word in words if word and word != feeling[1]]
+            words.append(feeling[1])
+            self.memory.set_manifestation_insight("emotion_note", ", ".join(words[-4:]), turn_idx, clean)
+
         # Keep a factual statement before a request, without using the request itself as board content.
         if self._wants_direct_answer(clean):
+            if self._wants_coaching(clean) or re.search(r"\b(?:could you|can you|please|i'd like you to)\b", clean, re.I):
+                self.memory.set_manifestation_insight("requests", clean, turn_idx, clean)
             statements = []
             for sentence in re.split(r"(?<=[.!?])\s+", clean):
                 if self._wants_direct_answer(sentence):
@@ -934,10 +1040,11 @@ class HeroBrain:
         # Use each claim's own evidence when a person shares several topics in one turn.
         sentences = re.split(r"(?<=[.!?])\s+", clean)
         past = next((s for s in sentences if re.search(r"\b(?:2026|last year|proud)\b", s, re.I)), "")
-        goal = next((s for s in sentences if re.search(r"\b(?:2027|next year|i want|i hope|my goal)\b", s, re.I)), "")
+        goal = next((s for s in sentences if re.search(
+            r"\b(?:i want|i hope|my goal|i plan|i'd love|i would love|i want to be proud|2027 goal)\b", s, re.I
+        )), "")
         scene = next((s for s in sentences if re.search(r"\b(?:picture|imagine|perfect morning|my ideal day)\b", s, re.I)), "")
-        grounding = next((s for s in sentences if re.search(r"\b(?:i saved|i already|i kept|i proved)\b", s, re.I)), "")
-        has_separate_claims = len(sentences) > 1 and bool(past or goal or scene or grounding)
+        has_separate_claims = len(sentences) > 1 and bool(past or goal or scene)
 
         # Look at Hero's immediately preceding turn for contextual insight extraction
         hist_for_prev = self.history[:-1] if (self.history and self.history[-1].get("speaker") == "user") else self.history
@@ -1061,8 +1168,9 @@ class HeroBrain:
         is_topic_change = any(p in msg_l for p in ("let's talk about", "lets talk about", "change topic", "instead let's"))
 
         asks_2026 = any(k in prev_hero for k in ("from 2026", "about 2026", "last year", "missed the most", "proud of"))
+        previous_question = re.split(r"(?<=[.!?])\s+", prev_hero)[-1] if prev_hero.endswith("?") else ""
         asks_2027 = any(
-            k in prev_hero
+            k in previous_question
             for k in (
                 "2027", "next year", "look ahead", "looking ahead", "looking toward 2027",
                 "like to balance", "what do you want", "what's next for", "what would you like",
@@ -1096,6 +1204,9 @@ class HeroBrain:
             and not is_alter_ego_utterance
             and not is_past_proof_stmt
             and (goal or not has_separate_claims)
+            and (bool(goal) or not self.memory.manifestation.get("pride_2027"))
+            and (bool(goal) or not _PAST_ACTION.search(clean))
+            and not (bool(scene) and not goal)
             and (has_goal_cue or (asks_2027 and len(clean.split()) >= 2 and not self.memory.manifestation.get("pride_2027")))
         ):
             self.memory.set_manifestation_insight("pride_2027", goal or clean, turn_idx, clean, explicit=False, confidence=0.8)
@@ -1111,7 +1222,11 @@ class HeroBrain:
                 "where do you imagine", "where you'd like to spend", "picture",
             )
         )
-        if not is_short_ack and not is_topic_change and not is_ordinary_past_event and not is_hypothetical and not is_third_person_only and not is_inability_to_visualize and (scene or not nick_matches) and not is_alter_ego_utterance and not is_neg_pref and not is_past_proof_stmt and (
+        scene_with_name = bool(nick_matches or self.memory.manifestation.get("character_name")) and bool(
+            re.search(r"\b(?:room|studio|door|table|meeting|hear|see|walking|looking|sitting|light)\b", msg_l)
+        ) and not _PAST_ACTION.search(clean)
+        if not is_short_ack and not is_topic_change and not is_ordinary_past_event and not is_hypothetical and not is_third_person_only and not is_inability_to_visualize and (scene or scene_with_name or not nick_matches) and not is_alter_ego_utterance and not is_neg_pref and not is_past_proof_stmt and (
+            scene_with_name or
             scene or (asks_scene and (not has_separate_claims and not self.memory.manifestation.get("movie_scene")))
             or (
                 any(k in msg_l for k in ("2027", "next year", "future", "imagine", "normal tuesday"))
@@ -1127,15 +1242,10 @@ class HeroBrain:
                 self.memory.set_manifestation_insight("movie_scene", merged_scene, turn_idx, clean, explicit=False, confidence=0.8)
                 self._field_latest_turn["movie_scene"] = turn_idx
 
-        is_future_aspiration = any(k in msg_l for k in ("2027", "next year", "want to ", "i want ", "want more")) and not any(
-            k in msg_l for k in ("back in 202", "in college", "in school", "years ago", "already proved", "i proved")
-        )
-        if not is_hypothetical and not is_third_person_only and (grounding or not is_future_aspiration) and (
-            grounding or
-            any(k in prev_hero for k in ("in the past", "already showed", "already been", "moment from your past", "carve out"))
-            or any(k in msg_l for k in ("college", "in school", "back in", "years ago", "pehle"))
-        ) and len(clean.split()) >= 6:
-            self.memory.set_manifestation_insight("grounding_story", grounding or clean, turn_idx, clean, explicit=False, confidence=0.8)
+        past_clauses = [sentence for sentence in sentences if _PAST_ACTION.search(sentence) and not _FUTURE_FRAME.search(sentence)]
+        evidence = clean if self._has_grounding_evidence(clean) else " ".join(past_clauses)
+        if not is_third_person_only and self._has_grounding_evidence(evidence):
+            self.memory.set_manifestation_insight("grounding_story", evidence, turn_idx, evidence, explicit=True, confidence=1.0)
             self._field_latest_turn["grounding_story"] = turn_idx
 
         # Preserve meaningful narrative notes for long-conversation recall
@@ -1159,7 +1269,7 @@ class HeroBrain:
             return
         prompt = (
             "Classify this user utterance for a 2027 reflection board. Return strict JSON:\n"
-            '{"valid_for_user": true/false, "category": "pride_2026|pride_2027|movie_scene|grounding_story|none", "summary": "..."}\n'
+            '{"valid_for_user": true/false, "category": "pride_2026|pride_2027|movie_scene|none", "summary": "..."}\n'
             "Set valid_for_user=false for hypotheticals, jokes/sarcasm, negative preferences ('I do not want'), third-person stories ('my sister wants'), inability to visualize, confirmations, or ordinary today events.\n"
             f'Utterance: "{user_msg}"'
         )
@@ -1209,7 +1319,7 @@ class HeroBrain:
                         return
                     cat = obj.get("category")
                     val = (obj.get("summary") or "").strip()
-                    if cat in ("pride_2026", "pride_2027", "movie_scene", "grounding_story") and val and len(val.split()) >= 3:
+                    if cat in ("pride_2026", "pride_2027", "movie_scene") and val and len(val.split()) >= 3:
                         async with self._get_lock():
                             # Stale-write protection: never overwrite if a newer turn already updated this field
                             if self._field_latest_turn.get(cat, 0) >= turn_idx:
@@ -1275,21 +1385,103 @@ class HeroBrain:
                     bd = self.manifestation_data
 
     def _build_mirror_summary(self) -> str:
-        m = self.memory.export_manifestation_dict()
-        name = m.get("user_name") or ""
-        prefix = f"{name}, " if name else ""
+        facts = self.memory.export_manifestation_dict()
+        self.mirror_snapshot = facts
+
+        def quote(field: str) -> str:
+            value = facts[field].strip().rstrip(".!?")
+            words = value.split()
+            if len(words) > 42:
+                value = " ".join(words[:42]).rstrip(",;:") + "…"
+            return '"' + value + '."'
+
         pieces = []
-        if m.get("pride_2026"):
-            pieces.append(f"looking at what you carried in 2026 ({m['pride_2026']})")
-        if m.get("pride_2027"):
-            pieces.append(f"and where you're leaning for 2027 ({m['pride_2027']})")
-        if m.get("movie_scene"):
-            pieces.append(f"with moments like {m['movie_scene']}")
+        if facts.get("pride_2027"):
+            pieces.append(f"Here's what you want for 2027: {quote('pride_2027')}")
+        if facts.get("movie_scene") and facts.get("character_name"):
+            pieces.append(f"We called that version of you {facts['character_name']}. In your words: {quote('movie_scene')}")
+        elif facts.get("movie_scene"):
+            pieces.append(f"The scene you chose was: {quote('movie_scene')}")
+        elif facts.get("character_name"):
+            pieces.append(f"We called that version of you {facts['character_name']}.")
+        if facts.get("grounding_story"):
+            pieces.append(f"And you've already shown some of that in real life: {quote('grounding_story')}")
+        elif facts.get("pride_2026"):
+            pieces.append(f"You also wanted to remember this about 2026: {quote('pride_2026')}")
         if not pieces:
-            body = "thank you for talking through all of this with us. Does this feel like a good place to wrap up, or is there anything else on your mind?"
-            return f"{prefix}{body[0].upper() + body[1:] if not prefix else body}"
-        body = f"{' '.join(pieces)} — it all points to something grounded for you. Does that feel accurate, or would you change anything?"
-        return f"{prefix}{body[0].upper() + body[1:] if not prefix else body}"
+            return "Thank you for spending a few minutes here with me."
+        return " ".join(pieces)
+
+    def _elapsed_seconds(self) -> float:
+        value = self.context.get("elapsed_seconds")
+        return value if isinstance(value, (int, float)) and value >= 0 else 0
+
+    def _finish_conversation(self, include_mirror: bool = False) -> str:
+        summary = self._build_mirror_summary() if include_mirror else ""
+        self.mirror_text_sent = True
+        self.phase = "DONE"
+        self.is_finished = True
+        if summary:
+            return summary + "\n\n" + CEREMONIAL_CLOSE_STATEMENT
+        return CEREMONIAL_CLOSE_STATEMENT
+
+    def _reflection_response(self, message: str) -> Optional[str]:
+        intent = self._is_explicit_close_or_mirror(message)
+        wants_close = intent == "close" or self._wants_miro_handoff(message)
+        text = message.lower().replace("’", "'")
+        stop_now = bool(re.search(r"\b(?:(?:finish|close|export) anyway|(?:stop|end) the call now|i want to stop now)\b", text)) or (
+            wants_close and "no more questions" in text
+        )
+        if self._elapsed_seconds() >= 540:
+            return self._finish_conversation(include_mirror=not self.mirror_text_sent)
+        if self._is_board_correction(message) or self._is_not_ready_or_correction(message):
+            if self.phase == "MIRROR" and self._is_board_correction(message):
+                return self._build_mirror_summary() + " Take a moment with that."
+            return None
+        if self.phase == "MIRROR":
+            affirmative = bool(re.match(r"^(?:yes|yeah|yep|ready|that(?:'s| is) right)\b", text.strip()))
+            if wants_close or stop_now or affirmative:
+                return self._finish_conversation()
+            if intent == "mirror" or (self.mirror_snapshot and self.mirror_snapshot != self.memory.export_manifestation_dict()):
+                return self._build_mirror_summary() + " Take a moment with that."
+            return None
+        if stop_now or (wants_close and self.asked_for_finish_evidence):
+            return self._finish_conversation(include_mirror=True)
+
+        facts = self.memory.export_manifestation_dict()
+        if (not message.strip() and self._elapsed_seconds() >= 480
+                and not facts.get("grounding_story") and not self.asked_for_finish_evidence
+                and "grounding_story" not in self.skipped_fields):
+            self.asked_for_finish_evidence = True
+            self.close_requested = True
+            return "We can wrap up soon. There's time for one more thing if you'd like. " + GROUNDING_INVITATION
+        if wants_close and not self.asked_for_finish_evidence:
+            critical_gap = next((field for field in ("grounding_story", "movie_scene")
+                                 if not facts.get(field) and field not in self.skipped_fields), None)
+            if critical_gap:
+                self.asked_for_finish_evidence = True
+                self.close_requested = True
+                question = GROUNDING_INVITATION if critical_gap == "grounding_story" else SCENE_INVITATION
+                return "We can wrap up. There's one detail that would help, if you feel like sharing it. " + question
+
+        ready_to_reflect = self.turn_count >= 2 and not self._wants_direct_answer(message) and (
+            all(facts.get(field) for field in ("pride_2026", "pride_2027", "movie_scene", "character_name", "grounding_story"))
+        )
+        if wants_close or intent == "mirror" or (self.close_requested and facts.get("grounding_story")) or ready_to_reflect:
+            self.phase = "MIRROR"
+            self.mirror_text_sent = True
+            return self._build_mirror_summary() + " Take a moment with that. You can change anything, or tell me when you're ready to finish."
+
+        if self._wants_coaching(message):
+            blocker = facts.get("blockers")
+            if blocker:
+                detail = blocker.strip().rstrip(".!?")
+                return f'You said, "{detail}." We can stay with what feels uncertain, or go back to the 2027 you were picturing.'
+            subject = re.search(r"\b(?:worried|afraid|concerned) about ([^.!?;]{2,75})", message, re.I)
+            if subject:
+                return f"We can talk about what feels uncertain about {subject[1].strip()}, or go back to what you were picturing for 2027."
+            return "We can stay with what's making that feel hard. I can also help you put what matters into words for the board."
+        return None
 
     def _prepare_turn_context(
         self, user_message: str, was_interrupted: bool, audio_duration_sec: float, interrupted_heard_text: str = ""
@@ -1361,6 +1553,11 @@ class HeroBrain:
         ]
         kept = []
         for sentence in re.split(r"(?<=[.!?])\s+", reply.strip()):
+            if self.phase != "DONE" and re.match(
+                r"^(?:Consider your manifestation ready|We'll come back to you within the next 15 days)",
+                sentence, re.I,
+            ):
+                continue
             if sentence.endswith("?"):
                 normalized = " ".join(re.findall(r"\w+", sentence.lower()))
                 if avoid_questions or already_asked or (not clarification and any(
@@ -1483,109 +1680,46 @@ class HeroBrain:
                     return res, "groq"
         return None, "fallback"
 
-    def _handle_mirror_or_close(self, user_msg_clean: str, llm_reply: Optional[str], src: str) -> Optional[Tuple[str, str]]:
-        if self._is_not_ready_or_correction(user_msg_clean):
-            return None
-        intent = self._is_explicit_close_or_mirror(user_msg_clean)
-        prev_hero = next((h["text"].lower() for h in reversed(self.history[:-1]) if h.get("speaker") == "hero"), "")
-        hero_already_mirrored = any(
-            p in prev_hero
-            for p in (
-                "does that feel true", "does all of that feel true", "does this feel true",
-                "does that feel accurate", "shall we bring all of this together",
-                "capture the heart of it", "feel ready to set in stone",
-            )
-        )
-        affirm_words = {"yes", "yeah", "yep", "true", "haan", "ha", "ji", "done", "finish", "ready", "accurate", "bilkul", "sahi"}
-        tokens = set(re.findall(r"\b[a-z]+\b", user_msg_clean.lower()))
-        if intent == "mirror" and self.phase != "MIRROR":
-            self.phase = "MIRROR"
-        if hero_already_mirrored and not self.mirror_text_sent and (intent == "close" or (tokens & affirm_words)):
-            self.mirror_text_sent = True
-            self.phase = "DONE"
-            self.is_finished = True
-            return CEREMONIAL_CLOSE_STATEMENT, "ceremonial"
-        if self.phase == "MIRROR":
-            if not self.mirror_text_sent:
-                self.mirror_text_sent = True
-                if llm_reply:
-                    processed = self._post_process_reply(llm_reply, user_msg_clean)
-                    if processed != self._fallback_turn(user_msg_clean, self.memory.language):
-                        return processed, src
-                return self._build_mirror_summary(), "ceremonial"
-            self.mirror_turns += 1
-            if (tokens & affirm_words) or intent == "close":
-                self.phase = "DONE"
-                self.is_finished = True
-                return CEREMONIAL_CLOSE_STATEMENT, "ceremonial"
-        if intent == "close":
-            if not self.mirror_text_sent:
-                self.phase = "MIRROR"
-                self.mirror_text_sent = True
-                if llm_reply:
-                    processed = self._post_process_reply(llm_reply, user_msg_clean)
-                    if processed != self._fallback_turn(user_msg_clean, self.memory.language):
-                        return processed, src
-                return self._build_mirror_summary(), "ceremonial"
-            self.phase = "DONE"
-            self.is_finished = True
-            return CEREMONIAL_CLOSE_STATEMENT, "ceremonial"
-        return None
-
     def process_turn(
         self, user_message: str = "", was_interrupted: bool = False, audio_duration_sec: float = 0.0, interrupted_heard_text: str = ""
     ) -> Dict[str, Any]:
-        early, user_msg_clean, prosody_meta, emotion_meta = self._prepare_turn_context(
+        early, message, prosody, emotion = self._prepare_turn_context(
             user_message, was_interrupted, audio_duration_sec, interrupted_heard_text
         )
         if early is not None:
             return early
-        self._extract_insights_sync(user_msg_clean, self.turn_count)
-        if self._wants_miro_handoff(user_msg_clean):
+        self._extract_insights_sync(message, self.turn_count)
+        if self._is_explicit_close_or_mirror(message) or self._wants_miro_handoff(message) or self.phase == "MIRROR":
             self.reconcile_board_before_mirror()
-            return self._finalize_miro_handoff(was_interrupted, emotion_meta, prosody_meta)
-        llm_reply, src = self._query_llm_sync(user_msg_clean, emotion_meta, prosody_meta)
-        special = self._handle_mirror_or_close(user_msg_clean, llm_reply, src)
-        if special:
-            reply, final_src = special
-        elif llm_reply:
-            reply, final_src = self._post_process_reply(llm_reply, user_msg_clean), src
-        else:
-            reply, final_src = self._post_process_reply("", user_msg_clean), "fallback"
-        return self._finalize_turn(reply, final_src, was_interrupted, emotion_meta, prosody_meta)
+        reply = self._reflection_response(message)
+        source = "ceremonial"
+        if reply is None:
+            raw, source = self._query_llm_sync(message, emotion, prosody)
+            reply = self._post_process_reply(raw or "", message)
+        return self._finalize_turn(reply, source, was_interrupted, emotion, prosody)
+
+    async def _prepare_reflection_async(self, message: str) -> Optional[str]:
+        self.schedule_background_extraction(message, self.turn_count)
+        if (self._is_explicit_close_or_mirror(message) or self._wants_miro_handoff(message)
+                or self.phase == "MIRROR" or self.close_requested or self._elapsed_seconds() >= 540):
+            await self.flush_pending_extractions()
+            self.reconcile_board_before_mirror()
+        return self._reflection_response(message)
 
     async def process_turn_async(
         self, user_message: str = "", was_interrupted: bool = False, audio_duration_sec: float = 0.0, http_session: Any = None, interrupted_heard_text: str = ""
     ) -> Dict[str, Any]:
-        early, user_msg_clean, prosody_meta, emotion_meta = self._prepare_turn_context(
+        early, message, prosody, emotion = self._prepare_turn_context(
             user_message, was_interrupted, audio_duration_sec, interrupted_heard_text
         )
         if early is not None:
             return early
-        self.schedule_background_extraction(user_msg_clean, self.turn_count)
-        wants_board = self._wants_miro_handoff(user_msg_clean)
-        if wants_board or self._is_explicit_close_or_mirror(user_msg_clean) or self.phase == "MIRROR":
-            await self.flush_pending_extractions()
-            self.reconcile_board_before_mirror()
-        if wants_board:
-            return self._finalize_miro_handoff(was_interrupted, emotion_meta, prosody_meta)
-        llm_reply, src = await self._query_llm_async(user_msg_clean, emotion_meta, prosody_meta, http_session=http_session)
-        special = self._handle_mirror_or_close(user_msg_clean, llm_reply, src)
-        if special:
-            reply, final_src = special
-        elif llm_reply:
-            reply, final_src = self._post_process_reply(llm_reply, user_msg_clean), src
-        else:
-            reply, final_src = self._post_process_reply("", user_msg_clean), "fallback"
-        return self._finalize_turn(reply, final_src, was_interrupted, emotion_meta, prosody_meta)
-
-    def _finalize_miro_handoff(self, was_interrupted: bool, emotion_meta: Dict[str, Any], prosody_meta: Dict[str, Any]) -> Dict[str, Any]:
-        self.phase = "DONE"
-        self.is_finished = True
-        self.mirror_text_sent = True
-        return self._finalize_turn(
-            "Got it. I'll open your vision board now.", "ceremonial", was_interrupted, emotion_meta, prosody_meta
-        )
+        reply = await self._prepare_reflection_async(message)
+        source = "ceremonial"
+        if reply is None:
+            raw, source = await self._query_llm_async(message, emotion, prosody, http_session=http_session)
+            reply = self._post_process_reply(raw or "", message)
+        return self._finalize_turn(reply, source, was_interrupted, emotion, prosody)
 
     async def stream_turn_async(
         self, user_message: str = "", was_interrupted: bool = False, audio_duration_sec: float = 0.0, http_session: Any = None, interrupted_heard_text: str = ""
@@ -1600,48 +1734,13 @@ class HeroBrain:
             yield {"event": "done", "payload": early, "ttft_ms": round((time.perf_counter() - t0) * 1000, 1)}
             return
 
-        # Non-blocking background extraction runs concurrently with LLM streaming
-        self.schedule_background_extraction(user_msg_clean, self.turn_count)
-        if self._wants_miro_handoff(user_msg_clean):
-            await self.flush_pending_extractions()
-            self.reconcile_board_before_mirror()
-            final = self._finalize_miro_handoff(was_interrupted, emotion_meta, prosody_meta)
-            yield {"event": "segment", "text": final["hero_response"], "index": 0}
+        special = await self._prepare_reflection_async(user_msg_clean)
+        if special is not None:
+            final = self._finalize_turn(special, "ceremonial", was_interrupted, emotion_meta, prosody_meta)
+            for index, segment in enumerate(special.split("\n\n")):
+                yield {"event": "segment", "text": segment, "index": index, "pause_before_ms": 2000 if index else 0}
             yield {"event": "done", "payload": final, "ttft_ms": round((time.perf_counter() - t0) * 1000, 1)}
             return
-
-        not_ready = self._is_not_ready_or_correction(user_msg_clean)
-        intent = self._is_explicit_close_or_mirror(user_msg_clean)
-        prev_hero = next((h["text"].lower() for h in reversed(self.history[:-1]) if h.get("speaker") == "hero"), "")
-        hero_already_mirrored = any(
-            p in prev_hero
-            for p in (
-                "does that feel true", "does all of that feel true", "does this feel true",
-                "does that feel accurate", "shall we bring all of this together",
-                "capture the heart of it", "feel ready to set in stone",
-            )
-        )
-        affirm_words = {"yes", "yeah", "yep", "true", "haan", "ha", "ji", "done", "finish", "ready", "accurate", "bilkul", "sahi"}
-        tokens = set(re.findall(r"\b[a-z]+\b", user_msg_clean.lower()))
-
-        if intent or self.phase == "MIRROR" or (hero_already_mirrored and not not_ready):
-            await self.flush_pending_extractions()
-            self.reconcile_board_before_mirror()
-            if not not_ready and (
-                (self.phase == "MIRROR" and self.mirror_text_sent and ((tokens & affirm_words) or intent == "close"))
-                or (hero_already_mirrored and not self.mirror_text_sent and (intent == "close" or (tokens & affirm_words)))
-            ):
-                self.mirror_text_sent = True
-                self.phase = "DONE"
-                self.is_finished = True
-                final = self._finalize_turn(CEREMONIAL_CLOSE_STATEMENT, "ceremonial", was_interrupted, emotion_meta, prosody_meta)
-                yield {"event": "segment", "text": CEREMONIAL_CLOSE_STATEMENT, "index": 0}
-                yield {"event": "done", "payload": final, "ttft_ms": round((time.perf_counter() - t0) * 1000, 1)}
-                return
-            if not not_ready and intent in ("mirror", "close") and not self.mirror_text_sent:
-                self.phase = "MIRROR"
-            elif self.phase == "MIRROR" and self.mirror_text_sent:
-                self.mirror_turns += 1
 
         if (self.phase == "CONVERSATION" and self._wants_direct_answer(user_msg_clean)
                 and not self._is_clarification_request(user_msg_clean)):
@@ -1701,14 +1800,8 @@ class HeroBrain:
                 seg_buf = ""
 
         if not full_tokens and seg_idx == 0:
-            if not not_ready and intent in ("close", "mirror") and not self.mirror_text_sent:
-                self.phase = "MIRROR"
-                self.mirror_text_sent = True
-                fallback_txt = self._build_mirror_summary()
-                used_fallback_src = "ceremonial"
-            else:
-                fallback_txt = self._post_process_reply("", user_msg_clean)
-                used_fallback_src = "fallback"
+            fallback_txt = self._post_process_reply("", user_msg_clean)
+            used_fallback_src = "fallback"
             ttft_ms = round((time.perf_counter() - t0) * 1000, 1)
             yield {"event": "segment", "text": fallback_txt, "index": 0, "ttft_ms": ttft_ms}
             final = self._finalize_turn(fallback_txt, used_fallback_src, was_interrupted, emotion_meta, prosody_meta)

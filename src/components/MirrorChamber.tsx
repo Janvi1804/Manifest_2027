@@ -70,7 +70,6 @@ const VOICE_OPTIONS = [
   { value: "en-US-EmmaNeural", label: "Emma (Gentle Female)" },
   { value: "en-IN-NeerjaNeural", label: "Neerja (Indian Female)" },
   { value: "en-US-BrianNeural", label: "Brian (Calm Male)" },
-  { value: "hi-IN-MadhurNeural", label: "Madhur (Hindi / Hinglish)" },
 ];
 
 interface SpeechRecognitionAlternativeLike {
@@ -219,6 +218,7 @@ export default function MirrorChamber() {
     isManualText: boolean;
   } | null>(null);
   const currentStageRef = useRef(1);
+  const callStartedAtRef = useRef(0);
   const selectedVoiceRef = useRef("en-US-AvaNeural");
   const currentVoiceRateRef = useRef("+0%");
   const currentVoicePitchRef = useRef("+0Hz");
@@ -727,6 +727,7 @@ export default function MirrorChamber() {
             voice: selectedVoiceRef.current,
             context: {
               ...contextRef.current,
+              elapsed_seconds: callStartedAtRef.current ? (Date.now() - callStartedAtRef.current) / 1000 : 0,
               manifestation_board: boardDataRef.current,
               skipped_fields: skippedFieldsRef.current,
               recent_history: messagesRef.current.slice(-12).map((m) => ({
@@ -752,7 +753,7 @@ export default function MirrorChamber() {
               const reader = streamResp.body.getReader();
               const decoder = new TextDecoder();
               let sseBuf = "";
-              const segAudioPromises: Promise<{ url: string | null; text: string }>[] = [];
+              const segAudioPromises: Promise<{ url: string | null; text: string; pauseBeforeMs: number }>[] = [];
               let streamClosed = false;
               let playerRunning = false;
               const myStreamToken = (speechPlaybackTokenRef.current += 1);
@@ -775,6 +776,10 @@ export default function MirrorChamber() {
                     idx += 1;
                     if (speechPlaybackTokenRef.current !== myStreamToken) break;
                     if (!item?.url) continue;
+                    if (item.pauseBeforeMs) {
+                      await new Promise((resolve) => setTimeout(resolve, item.pauseBeforeMs));
+                      if (speechPlaybackTokenRef.current !== myStreamToken) break;
+                    }
 
                     const el = sharedAudioElRef.current || new Audio();
                     currentAudioRef.current = el;
@@ -859,6 +864,7 @@ export default function MirrorChamber() {
                   if (ev.turn_id && ev.turn_id !== turnId) continue;
                   if (ev.event === "segment" && ev.text) {
                     const segText = String(ev.text);
+                    const pauseBeforeMs = Math.min(2500, Math.max(0, Number(ev.pause_before_ms) || 0));
                     const ttsCtrl = new AbortController();
                     activeTtsControllersRef.current.add(ttsCtrl);
                     const p = fetch(
@@ -866,13 +872,13 @@ export default function MirrorChamber() {
                       { signal: ttsCtrl.signal }
                     )
                       .then(async (r) => {
-                        if (!r.ok || speechPlaybackTokenRef.current !== myStreamToken) return { url: null, text: segText };
+                        if (!r.ok || speechPlaybackTokenRef.current !== myStreamToken) return { url: null, text: segText, pauseBeforeMs };
                         const blob = await r.blob();
                         const objUrl = URL.createObjectURL(blob);
                         streamTempUrls.push(objUrl);
-                        return { url: objUrl, text: segText };
+                        return { url: objUrl, text: segText, pauseBeforeMs };
                       })
-                      .catch(() => ({ url: null, text: segText }))
+                      .catch(() => ({ url: null, text: segText, pauseBeforeMs }))
                       .finally(() => activeTtsControllersRef.current.delete(ttsCtrl));
                     segAudioPromises.push(p);
                     if (segAudioPromises.length === 1) {
@@ -984,7 +990,8 @@ export default function MirrorChamber() {
 
       if (userMessage) {
         appendMessage("user", userMessage, wasInterrupted);
-        if (!isManualText && userMessage.trim().split(/\s+/).length >= 6) {
+        if (!isManualText && userMessage.trim().split(/\s+/).length >= 10 &&
+            messagesRef.current.filter((message) => message.speaker === "user").length % 4 === 2) {
           playSubtleFiller();
         }
       }
@@ -997,6 +1004,22 @@ export default function MirrorChamber() {
     },
     [appendMessage, performTurnRequest, playSubtleFiller, stopRecognitionSafe, updateStatus]
   );
+
+  useEffect(() => {
+    if (!isCallActive || isCeremonyFinished || !callStartedAtRef.current) return;
+    const elapsed = Date.now() - callStartedAtRef.current;
+    const remaining = Math.max(0, 540_000 - elapsed);
+    const reminder = elapsed < 480_000 ? setTimeout(() => {
+      if (!isTurnInFlightRef.current && !isHeroSpeakingRef.current && !boardDataRef.current.grounding_story) {
+        void sendTurn("", false, 0);
+      }
+    }, 480_000 - elapsed) : undefined;
+    const timer = setTimeout(() => { void sendTurn("", false, 0, true); }, remaining);
+    return () => {
+      clearTimeout(timer);
+      if (reminder !== undefined) clearTimeout(reminder);
+    };
+  }, [isCallActive, isCeremonyFinished, sendTurn, sessionId]);
 
   // Manual recovery path for when performTurnRequest exhausts its automatic retries.
   // Re-sends the exact same turn without calling appendMessage again, so the user's
@@ -2004,6 +2027,7 @@ export default function MirrorChamber() {
     setContext(activeCtx);
 
     const nextId = createSessionId();
+    callStartedAtRef.current = Date.now();
     currentSessionIdRef.current = nextId;
     setSessionId(nextId);
     currentStageRef.current = 1;
@@ -2035,6 +2059,9 @@ export default function MirrorChamber() {
 
     // Let the greeting start while the browser handles microphone access.
     await sendTurn("", false, 0.0, false);
+    if (currentSessionIdRef.current === nextId && !isCeremonyFinishedRef.current) {
+      void preloadFillers();
+    }
   };
 
   const pauseCall = () => {

@@ -26,6 +26,11 @@ export interface ManifestationBoardData {
   pride_2026?: string;
   pride_2027?: string;
   grounding_story?: string;
+  partial?: boolean;
+  blockers?: string;
+  requests?: string;
+  emotion_words?: string[];
+  facets?: Record<string, string>;
   affirmations?: string[];
   personal_quote?: string;
   vision_themes?: string[];
@@ -72,6 +77,7 @@ export interface MiroBoardResult {
   view_link: string;
   embed_url: string;
   items_created: number;
+  items_expected?: number;
 }
 
 export type StatusColor = "cyan" | "emerald" | "purple" | "amber" | "rose" | "slate";

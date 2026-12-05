@@ -4,6 +4,7 @@ Creates a live Miro board populated with the user's Vision Images,
 Personal Affirmations, Personalized Quote, and 2026/2027 Anchors.
 """
 import asyncio
+from html import escape
 from typing import Any, Dict, List
 import aiohttp
 
@@ -68,7 +69,7 @@ async def create_miro_manifestation_board(
             "/boards",
             headers,
             {
-                "name": f"{user_name}'s 2027 Manifestation Board",
+                "name": (f"{user_name[:25]}'s 2027 " + ("Partial " if board_data.get("partial") else "") + "Vision Board")[:60],
                 "description": f"Created by Hero Voice Mirror • {char_name}",
             },
         )
@@ -79,9 +80,11 @@ async def create_miro_manifestation_board(
         tasks = []
 
         # Title Banner Shape
-        title_html = f"<p><strong>✦ {user_name.upper()}'S 2027 MANIFESTATION BOARD</strong></p><p>{char_name}</p>"
+        title_html = f"<p><strong>✦ {escape(user_name.upper())}'S 2027 MANIFESTATION BOARD</strong></p><p>{escape(char_name)}</p>"
+        if board_data.get("partial"):
+            title_html += "<p>Partial reflection · some details are still open</p>"
         if scene:
-            title_html += f"<p><em>\"{scene}\"</em></p>"
+            title_html += f"<p><em>\"{escape(scene)}\"</em></p>"
         tasks.append(
             _miro_post(
                 session,
@@ -111,7 +114,7 @@ async def create_miro_manifestation_board(
                 f"/boards/{board_id}/shapes",
                 headers,
                 {
-                    "data": {"content": f"<p><em>\"{quote}\"</em></p>", "shape": "round_rectangle"},
+                    "data": {"content": f"<p><em>\"{escape(quote)}\"</em></p>", "shape": "round_rectangle"},
                     "style": {
                         "fillColor": "#1e1b4b",
                         "color": "#ffffff",
@@ -152,7 +155,7 @@ async def create_miro_manifestation_board(
                 headers,
                 {
                     "data": {
-                        "content": f"<p><strong>2026 GROUNDING FEAT</strong></p><p>{p26}</p>",
+                        "content": f"<p><strong>2026 GROUNDING FEAT</strong></p><p>{escape(p26)}</p>",
                         "shape": "round_rectangle",
                     },
                     "style": {
@@ -176,7 +179,7 @@ async def create_miro_manifestation_board(
                 headers,
                 {
                     "data": {
-                        "content": f"<p><strong>2027 AUDACIOUS VISION</strong></p><p>{p27}</p>",
+                        "content": f"<p><strong>2027 AUDACIOUS VISION</strong></p><p>{escape(p27)}</p>",
                         "shape": "round_rectangle",
                     },
                     "style": {
@@ -204,7 +207,7 @@ async def create_miro_manifestation_board(
                     f"/boards/{board_id}/sticky_notes",
                     headers,
                     {
-                        "data": {"content": f"✦ {aff}", "shape": "square"},
+                        "data": {"content": f"✦ {escape(aff)}", "shape": "square"},
                         "style": {
                             "fillColor": sticky_colors[idx % len(sticky_colors)],
                             "textAlign": "center",
@@ -222,7 +225,7 @@ async def create_miro_manifestation_board(
                     f"/boards/{board_id}/sticky_notes",
                     headers,
                     {
-                        "data": {"content": f"Grounding Proof: {grounding}", "shape": "rectangle"},
+                        "data": {"content": f"Grounding Proof: {escape(grounding)}", "shape": "rectangle"},
                         "style": {
                             "fillColor": "violet",
                             "textAlign": "center",
@@ -233,6 +236,29 @@ async def create_miro_manifestation_board(
                 )
             )
 
+        facet_labels = {
+            "meaning_horizon": "Meaning and horizon",
+            "people_authority": "People and authority",
+            "time_energy": "Time and energy",
+            "thinking_habits": "Thinking habits",
+            "unknowns_edges": "Unknowns and edges",
+            "friction_reality": "Friction and reality",
+        }
+        facets = board_data.get("facets") or {}
+        notes = [(label, facets.get(key)) for key, label in facet_labels.items()] if isinstance(facets, dict) else []
+        notes.append(("What you asked for", board_data.get("requests")))
+        words = board_data.get("emotion_words") or []
+        if isinstance(words, list):
+            notes.append(("Words for how it felt", ", ".join(word for word in words if isinstance(word, str))))
+        for index, (label, value) in enumerate((label, value) for label, value in notes if isinstance(value, str) and value.strip()):
+            tasks.append(_miro_post(
+                session, f"/boards/{board_id}/sticky_notes", headers, {
+                    "data": {"content": f"<p><strong>{label}</strong></p><p>{escape(value[:1200])}</p>", "shape": "rectangle"},
+                    "position": {"x": -280 if index % 2 == 0 else 280, "y": 860 + (index // 2) * 200, "origin": "center"},
+                    "style": {"fillColor": "light_blue", "textAlign": "left"},
+                }
+            ))
+
         results = await asyncio.gather(*tasks, return_exceptions=True)
         created_count = sum(1 for r in results if not isinstance(r, Exception))
 
@@ -241,4 +267,5 @@ async def create_miro_manifestation_board(
             "view_link": view_link,
             "embed_url": f"https://miro.com/app/live-embed/{board_id}/?embedMode=view_only_without_ui",
             "items_created": created_count,
+            "items_expected": len(tasks),
         }
