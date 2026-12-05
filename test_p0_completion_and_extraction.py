@@ -36,7 +36,9 @@ def test_architect_transcript_keeps_the_confirmed_name_and_last_story_through_mi
         assert "what you wrote for 2026" in clarification["hero_response"]
         assert clarification["manifestation_board"]["user_name"] == "Janvi"
         await say("no my name is already mentioned janvi remember")
-        await say(scene)
+        brain._finalize_turn("Thanks for clearing that up, Janvi.", "fallback", False, {}, {})
+        pictured = (await say(scene))[-1]["payload"]
+        assert pictured["manifestation_board"]["movie_scene"] == scene
         proposed = (await say("i don't kno you suggest"))[-1]["payload"]
         assert '"The Architect"' in proposed["hero_response"]
         assert not proposed["manifestation_board"]["character_name"]

@@ -1255,8 +1255,13 @@ class HeroBrain:
         scene_with_name = bool(nick_matches or self.memory.manifestation.get("character_name")) and bool(
             re.search(r"\b(?:room|studio|door|table|meeting|hear|see|walking|looking|sitting|light)\b", msg_l)
         ) and not _PAST_ACTION.search(clean)
+        explicit_future_scene = (
+            re.search(r"\b(?:in 2027|next year)\b", msg_l)
+            and re.search(r"\b(?:i am|i'm|we are|we're)\s+(?:sitting|standing|walking|running|leading|holding|having|opening|looking)\b", msg_l)
+            and not _PAST_ACTION.search(clean)
+        )
         if not is_short_ack and not is_topic_change and not is_ordinary_past_event and not is_hypothetical and not is_third_person_only and not is_inability_to_visualize and (scene or scene_with_name or not nick_matches) and not is_alter_ego_utterance and not is_neg_pref and not is_past_proof_stmt and (
-            scene_with_name or
+            scene_with_name or explicit_future_scene or
             scene or (asks_scene and (not has_separate_claims and not self.memory.manifestation.get("movie_scene")))
             or (
                 any(k in msg_l for k in ("2027", "next year", "future", "imagine", "normal tuesday"))
