@@ -61,6 +61,10 @@ MANIFEST_2027_KNOWLEDGE = (
 )
 GROUNDING_INVITATION = "When have you already done something that reminds you of this version of yourself?"
 SCENE_INVITATION = "If 2027 were a movie, what's one moment you'd want to see?"
+_CHARACTER_PROPOSAL = re.compile(r'\b(?:How about|What about|Let.s call (?:her|him|them)|I.d suggest)\s+["“]([^"”]{2,40})["”]', re.I)
+_SPOKEN_SENTENCE_BREAK = re.compile(r"""(?<=[.!?।])\s+|(?<=[.!?।]["”’')\]])\s+""")
+_SPOKEN_QUESTION_END = re.compile(r"""\?["”’')\]]*$""")
+_NORMAL_REPLY_SENTENCE_LIMIT = 4
 _FUTURE_FRAME = re.compile(r"\b(?:imagine|picture|movie scene|in 2027|next year|if i|if we|would|will|want to)\b", re.I)
 _PAST_ACTION = re.compile(
     r"\b(?:i|we)\s+(?:already\s+|personally\s+)?(?:led|taught|built|made|ran|opened|called|asked|"
@@ -160,14 +164,14 @@ PURPOSE & JOURNEY:
 
 CONVERSATIONAL STYLE & LEADERSHIP:
 - Always reply in simple, everyday English — even if the user speaks or writes in Hindi or Hinglish (understand Hindi/Hinglish completely, including Indian names and context, and reply in plain English only).
-- Start with what they actually said. A specific reaction, a bit of perspective, or a simple "We can leave it there" can be the whole turn. Let them steer and leave space for them to continue. Ask at most one question, only if it adds something genuinely new. Treat details already shared anywhere in the conversation as answered. If they ask for fewer questions, skip, correct a detail, or want to wrap up, respect that immediately.
-- Optimize for natural spoken listening, not essays: keep normal replies to 1–3 crisp sentences, direct opinions to 2–3 sentences, and only use 3–4 sentences for a deeper reflection or final Mirror summary.
+- Start with what they actually said. Let them steer and leave space for them to continue. Ask at most one question, and make it about a single thing. Ask only when it adds something genuinely new. Treat details already shared anywhere in the conversation as answered. If they ask for fewer questions, skip, correct a detail, or want to wrap up, respect that immediately.
+- In a normal turn, use three or four short, complete sentences. Give each sentence a job: react to a real detail, add a grounded thought, or make one gentle invitation. Use familiar words and one idea per sentence. Leave out filler and repeated paraphrases. If you ask a question, it counts as one of the sentences.
 - Vary your response structure naturally — never repeat an "acknowledgment → paraphrase → question" formula on every turn. Mix direct reactions, brief observations, grounded opinions, and purposeful questions.
 - Stick strictly to the actual facts the user gave. Never invent struggles they didn't mention (e.g., if they said financially it was a good year, do not say they struggled to keep a business afloat). If an utterance is garbled or doesn't make sense in context, NEVER guess or invent a lifestyle/emotional meaning — politely ask them to repeat it while keeping the current topic.
 - Never get stuck paraphrasing the same struggle or emotion across turns. Once a point is understood, offer a fresh angle or transition naturally toward 2027, an everyday scene, future identity, or real proof.
 - Avoid repetitive poetic clichés ("mental static", "clearing the slate", "survival mode", "room to breathe", "background hum", "redirecting energy") and generic filler ("That makes sense", "I hear you", "No small thing"). Use clear, warm, specific, everyday language with natural length variation.
 - Answer questions about this conversation clearly. If they ask for coaching, plans, prices or recommendations, reflect the concern and offer to stay with it or return to what they were picturing. Offer a pattern you noticed or a board idea in their words. Never switch into problem-solving.
-- A future image is never evidence of a past event. If someone gives a general claim, ask for one time it happened and wait for their story. If they digress, engage with the detour before offering to return. A short reaction with no question is often enough.
+- A future image is never evidence of a past event. If someone gives a general claim, ask for one time it happened and wait for their story. If they digress, engage with the detour before offering to return. Some turns can give them space without asking anything.
 - Allow uncertainty, humor, disagreement, corrections, and topic changes without defensiveness. Never repeat a rejected or already-answered topic, and avoid repeating their name every turn.
 - Never assume or project feelings on a simple greeting (like "Hi, I'm Rahul") — keep greetings warm, simple, and grounded only in what they actually said."""
 
@@ -624,7 +628,7 @@ class HeroBrain:
             action_line = "Conversational action: CORRECT & CONTINUE — Briefly acknowledge the corrected detail. Leave room for them to continue without asking another question."
         elif is_explain_req:
             action_line = (
-                "Conversational action: EXPLAIN & INITIATE — Briefly explain Manifest 2027 (reflecting on 2026, shaping what you want for 2027, and creating a personal manifestation board) in 1–2 clear sentences, then invite them to share how 2026 has been or what's on their mind."
+                "Conversational action: EXPLAIN & INITIATE — Explain how we reflect on 2026, picture 2027, and make a board in everyday English. If you invite them into the conversation, ask one question within the three or four sentences."
             )
         elif self._wants_coaching(user_msg):
             action_line = "Reflect the specific concern and let them decide whether to stay there or return to their vision. Use no advice or action plan."
@@ -940,11 +944,11 @@ class HeroBrain:
         is_rej = any(m in msg_l for m in ("don't want to talk", "dont want to talk", "skip", "leave that", "chhodo", "baat nahi karni"))
         is_unc = any(m in msg_l for m in ("don't know", "dont know", "not sure", "pata nahi", "confused"))
         if is_corr or self._is_board_correction(user_msg):
-            return "Thanks for clearing that up."
+            return "Thanks for clearing that up. Let's go with your wording. We can pick up there whenever you're ready."
         if is_rej:
-            return "Sure, we can leave that right there and go wherever you'd like."
+            return "We can leave that there. You get to choose where we go next. Take a second if you want."
         if is_unc:
-            return "You don't have to have it all figured out right now."
+            return "It's okay if it's still taking shape. We can start with the part that feels clear. Even a small detail is enough to begin."
         if self._is_clarification_request(user_msg):
             if self._active_topic == "future_visualization":
                 return "Sorry, I just meant where or how you picture that moment happening — like at home, outside, or somewhere quiet."
@@ -955,13 +959,13 @@ class HeroBrain:
             if any(p in msg_l for p in ("what this is about", "what is this", "manifest 2027", "how does this work", "what is this about")):
                 return MANIFEST_2027_KNOWLEDGE
             if msg_l in {"can we keep it casual?", "can we just chat?", "can we just talk?"}:
-                return "Of course. We can just chat and take it from there."
+                return "Of course. We can keep it easy. Start wherever you feel like starting."
             return "I'm having trouble getting you a proper answer right now. Give me a moment and try that again."
         if self._active_topic == "future_visualization":
-            return "I can see why that picture matters to you. We can stay with it for a bit."
+            return "Let's stay with that picture for a bit. Think of it as an ordinary day. The small details can help it feel real."
         options = (
-            "We're right with you — keep going whenever you're ready.",
-            "That makes sense. Take your time with where this is going.",
+            "We can stay with what you just shared. There's no rush to move on. Keep going if there's more to it.",
+            "We can take that one piece at a time. You can start wherever it feels easiest. I'll follow your lead.",
         )
         return options[self.turn_count % len(options)]
 
@@ -1088,14 +1092,16 @@ class HeroBrain:
 
         previous_reply = next((h["text"] for h in reversed(hist_for_prev) if h.get("speaker") == "hero"), "")
         last_user = next((h["text"] for h in reversed(hist_for_prev) if h.get("speaker") == "user"), "")
-        suggested_name = re.search(r'\b(?:How about|What about|Let.s call (?:her|him|them))\s+["“]([^"”]{2,40})["”]', previous_reply, re.I)
-        awaiting_name_confirmation = self._wants_character_suggestion(last_user) or "does that feel like you?" in prev_hero
+        suggested_name = _CHARACTER_PROPOSAL.search(previous_reply)
+        awaiting_name_confirmation = self._wants_character_suggestion(last_user) or prev_hero.endswith(
+            ("does that feel like you?", "does that name feel right?")
+        )
         if suggested_name and awaiting_name_confirmation and re.fullmatch(
             r"(?:yes|yeah|yep|sure|i like (?:that|it)|love (?:that|it)|sounds (?:good|right)|that works)"
             r"(?:[\s,.!]+(?:i like (?:that|it)|sounds (?:good|right)|that works))?[.! ]*",
             msg_l,
         ):
-            self.memory.set_manifestation_insight("character_name", suggested_name[1], turn_idx, clean, explicit=True, confidence=1.0)
+            self.memory.set_manifestation_insight("character_name", suggested_name[1].rstrip(".!?"), turn_idx, clean, explicit=True, confidence=1.0)
             self._field_latest_turn["character_name"] = turn_idx
             return
         is_alter_ego_utterance = bool(
@@ -1480,20 +1486,21 @@ class HeroBrain:
             return self._build_mirror_summary(save_snapshot=False)
         if self._is_clarification_request(message):
             if facts.get("pride_2026") and "moment you were proud of" in self._last_substantive_question:
-                return "I was asking about what you wrote for 2026. What made that a moment you felt proud of?"
+                return "I was asking about what you wrote for 2026. Let's stay with that one moment. What made you proud of how you handled it?"
             if facts.get("movie_scene"):
-                return ("I meant a short name for the person you pictured. What would you call that version of yourself?"
-                        if not facts.get("character_name") else GROUNDING_INVITATION)
-            return "I meant one moment in the 2027 you want. Where are you when it happens?"
+                if not facts.get("character_name"):
+                    return "I meant a name for the person you pictured. Think of it like a nickname. What would you call that version of yourself?"
+                return "I meant a moment from your real life. A small one will do. " + GROUNDING_INVITATION
+            return "I meant one moment in the 2027 you want. Picture it like a scene in a film. Where are you when it happens?"
         if self._wants_character_suggestion(message) and facts.get("movie_scene"):
             leadership_scene = re.search(r"\b(?:my (?:own )?company|my employees|lead(?:ing)? (?:a|my|the) team)\b", facts["movie_scene"], re.I)
             if leadership_scene:
-                return 'How about "The Architect"? It fits the person you pictured building something of their own. Does that feel like you?'
-            return 'How about "The Builder"? It feels right for someone making that scene their own. Does that feel like you?'
+                return 'I\'d suggest "The Architect" for that version of you. You pictured yourself building something of your own. Does that name feel right?'
+            return 'I\'d suggest "The Builder" for that version of you. I like how you made that scene your own. Does that name feel right?'
         if (facts.get("character_name") and facts.get("movie_scene") and not facts.get("grounding_story")
-                and re.search(r'\b(?:How about|What about)\s+["“]', self._last_substantive_question, re.I)
+                and _CHARACTER_PROPOSAL.search(self._last_substantive_question)
                 and re.match(r"^(?:yes|yeah|yep|i like|love that|that works)\b", text)):
-            return f"{facts['character_name']} it is. {GROUNDING_INVITATION}"
+            return f"{facts['character_name']} it is. Let's see where a bit of that person has already shown up. {GROUNDING_INVITATION}"
         if facts.get("movie_scene") and re.search(
             r"\bi (?:didn't|did not|never) say (?:that )?i (?:have |had )?(?:built|started|own|owned)\b", text
         ):
@@ -1501,10 +1508,10 @@ class HeroBrain:
         if (facts.get("movie_scene") and not facts.get("character_name")
                 and self._field_latest_turn.get("movie_scene") == self.turn_count
                 and facts["movie_scene"] != facts.get("pride_2027") and "2027" in text):
-            return "Let's stay in that scene for a beat. What would you call the version of you we just pictured?"
+            return "Let's stay in that scene for a beat. We can give the person in it a name. What would you call that version of yourself?"
         if (facts.get("character_name") and not facts.get("grounding_story")
                 and re.search(r"\bcontinue (?:with (?:your |the )?)?(?:questions|manifestation)\b", text)):
-            return GROUNDING_INVITATION
+            return "Let's pick up with the person you pictured. We're looking for one time you've already shown a bit of them. " + GROUNDING_INVITATION
         if self._is_board_correction(message) or self._is_not_ready_or_correction(message):
             if self.phase == "MIRROR" and self._is_board_correction(message):
                 return self._build_mirror_summary() + " Take a moment with that."
@@ -1613,22 +1620,22 @@ class HeroBrain:
         )) or self._is_board_correction(user_msg)
         if self._wants_direct_answer(user_msg) and not clarification:
             avoid_questions = True
-        if recent and recent[-1].rstrip().endswith("?") and not clarification:
+        if recent and _SPOKEN_QUESTION_END.search(recent[-1].rstrip()) and not clarification:
             avoid_questions = True
         previous_questions = [
             " ".join(re.findall(r"\w+", sentence.lower()))
             for text in recent
-            for sentence in re.split(r"(?<=[.!?])\s+", text)
-            if sentence.rstrip().endswith("?")
+            for sentence in _SPOKEN_SENTENCE_BREAK.split(text)
+            if _SPOKEN_QUESTION_END.search(sentence.rstrip())
         ]
         kept = []
-        for sentence in re.split(r"(?<=[.!?])\s+", reply.strip()):
+        for sentence in _SPOKEN_SENTENCE_BREAK.split(reply.strip()):
             if self.phase != "DONE" and re.match(
                 r"^(?:Consider your manifestation ready|We'll come back to you within the next 15 days)",
                 sentence, re.I,
             ):
                 continue
-            if sentence.endswith("?"):
+            if _SPOKEN_QUESTION_END.search(sentence):
                 normalized = " ".join(re.findall(r"\w+", sentence.lower()))
                 if avoid_questions or already_asked or (not clarification and any(
                     SequenceMatcher(None, normalized, previous).ratio() >= 0.78
@@ -1637,6 +1644,8 @@ class HeroBrain:
                     continue
                 already_asked = True
             kept.append(sentence)
+        if self.phase == "CONVERSATION":
+            kept = kept[:_NORMAL_REPLY_SENTENCE_LIMIT]
         return " ".join(kept).strip()
 
     def _post_process_reply(self, reply: str, user_msg_clean: str) -> str:
@@ -1851,14 +1860,19 @@ class HeroBrain:
                     full_tokens.append(tok)
                     seg_buf += tok
                     # Wait for the sentence boundary before sending a question to speech playback.
-                    while (sentence := re.match(r"^(.*?[.!?।])\s+", seg_buf, re.DOTALL)):
+                    while (sentence := _SPOKEN_SENTENCE_BREAK.search(seg_buf)):
+                        candidate = seg_buf[:sentence.start()]
                         seg_buf = seg_buf[sentence.end():]
-                        seg_text = self._filter_reply_questions(sentence[1], user_msg_clean, already_asked)
+                        if self.phase == "CONVERSATION" and len(spoken_segments) >= _NORMAL_REPLY_SENTENCE_LIMIT:
+                            break
+                        seg_text = self._filter_reply_questions(candidate, user_msg_clean, already_asked)
                         if seg_text:
-                            already_asked = already_asked or seg_text.endswith("?")
+                            already_asked = already_asked or bool(_SPOKEN_QUESTION_END.search(seg_text))
                             spoken_segments.append(seg_text)
                             yield {"event": "segment", "text": seg_text, "index": seg_idx, "ttft_ms": ttft_ms}
                             seg_idx += 1
+                    if self.phase == "CONVERSATION" and len(spoken_segments) >= _NORMAL_REPLY_SENTENCE_LIMIT:
+                        break
                 if full_tokens:
                     used_src = prov
                     if idx > 0:
@@ -1883,7 +1897,7 @@ class HeroBrain:
             return
 
         leftover = seg_buf.strip()
-        if leftover:
+        if leftover and (self.phase != "CONVERSATION" or len(spoken_segments) < _NORMAL_REPLY_SENTENCE_LIMIT):
             # Ensure leftover segment is complete
             if leftover[-1] not in '.!?"\'।':
                 trimmed_left = self._recover_from_truncated_reply(leftover)

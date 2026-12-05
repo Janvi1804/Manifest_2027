@@ -34,6 +34,8 @@ def test_architect_transcript_keeps_the_confirmed_name_and_last_story_through_mi
         assert "You wrote," in opening["hero_response"]
         clarification = (await say("i am not able to understand the question you're asking"))[-1]["payload"]
         assert "what you wrote for 2026" in clarification["hero_response"]
+        assert len(brain_mod._SPOKEN_SENTENCE_BREAK.split(clarification["hero_response"])) == 3
+        assert clarification["hero_response"].count("?") == 1
         assert clarification["manifestation_board"]["user_name"] == "Janvi"
         await say("no my name is already mentioned janvi remember")
         brain._finalize_turn("Thanks for clearing that up, Janvi.", "fallback", False, {}, {})
@@ -41,6 +43,8 @@ def test_architect_transcript_keeps_the_confirmed_name_and_last_story_through_mi
         assert pictured["manifestation_board"]["movie_scene"] == scene
         proposed = (await say("i don't kno you suggest"))[-1]["payload"]
         assert '"The Architect"' in proposed["hero_response"]
+        assert len(brain_mod._SPOKEN_SENTENCE_BREAK.split(proposed["hero_response"])) == 3
+        assert proposed["hero_response"].count("?") == 1
         assert not proposed["manifestation_board"]["character_name"]
         accepted = (await say("yeah i like that"))[-1]["payload"]
         assert accepted["manifestation_board"]["character_name"] == "The Architect"
@@ -142,6 +146,40 @@ def test_repeated_questions_are_removed_from_streamed_and_final_text(monkeypatch
 
     asyncio.run(run())
     assert brain._post_process_reply(f"{expected} {question}", "I would make chai before the first class.") == expected
+
+
+def test_normal_reply_limits_match_in_stream_and_text(monkeypatch):
+    monkeypatch.setattr(brain_mod, "GEMINI_API_KEY", "test")
+    monkeypatch.setattr(brain_mod, "GROQ_API_KEY", "")
+    brain = HeroBrain()
+    words = [
+        "You made time to teach.",
+        'Would you call it "The Sunday Studio?"',
+        "What would your team call it?",
+        "The classes mattered to you.",
+        "We can keep that detail.",
+        "This extra sentence should be cut.",
+    ]
+    expected = [words[index] for index in (0, 1, 3, 4)]
+
+    async def stream(*args, **kwargs):
+        for word in words:
+            yield word + " "
+
+    async def no_extraction(*args, **kwargs):
+        pass
+
+    monkeypatch.setattr(brain, "_stream_gemini_tokens", stream)
+    monkeypatch.setattr(brain, "_run_llm_semantic_extraction_async", no_extraction)
+    message = "I held pottery classes on Sundays."
+    assert brain._post_process_reply(" ".join(words), message) == " ".join(expected)
+
+    async def run():
+        events = [event async for event in brain.stream_turn_async(message)]
+        assert [event["text"] for event in events if event["event"] == "segment"] == expected
+        assert events[-1]["payload"]["hero_response"] == " ".join(expected)
+
+    asyncio.run(run())
 
 
 def test_miro_export_prefers_the_latest_session_board(monkeypatch):
