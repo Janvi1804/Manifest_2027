@@ -4,11 +4,13 @@ Creates a live Miro board populated with the user's Vision Images,
 Personal Affirmations, Personalized Quote, and 2026/2027 Anchors.
 """
 import asyncio
+import logging
 from html import escape
 from typing import Any, Dict, List
 import aiohttp
 
 MIRO_API_BASE = "https://api.miro.com/v2"
+logger = logging.getLogger(__name__)
 
 VISION_IMAGE_URLS: Dict[str, str] = {
     "ocean": "https://images.unsplash.com/photo-1507525428034-b723cf961d3e?auto=format&fit=crop&w=700&q=80",
@@ -31,6 +33,7 @@ async def _miro_post(
         data = await resp.json()
         if resp.status >= 400:
             msg = data.get("message") or data.get("error") or f"Miro API error {resp.status}"
+            logger.warning("Miro %s write returned %s (%s)", path.rsplit("/", 1)[-1], resp.status, data.get("code", "unknown"))
             raise RuntimeError(msg)
         return data
 
@@ -78,6 +81,16 @@ async def create_miro_manifestation_board(
 
         # 2. Build items to place on the Miro canvas
         tasks = []
+        item_slots = asyncio.Semaphore(4)
+
+        async def write_item(client, path, request_headers, payload):
+            async with item_slots:
+                try:
+                    return await _miro_post(client, path, request_headers, payload)
+                except Exception:
+                    kind = path.rsplit("/", 1)[-1]
+                    logger.warning("Miro export could not create an item of type %s", kind)
+                    return kind
 
         # Title Banner Shape
         title_html = f"<p><strong>✦ {escape(user_name.upper())}'S 2027 MANIFESTATION BOARD</strong></p><p>{escape(char_name)}</p>"
@@ -86,7 +99,7 @@ async def create_miro_manifestation_board(
         if scene:
             title_html += f"<p><em>\"{escape(scene)}\"</em></p>"
         tasks.append(
-            _miro_post(
+            write_item(
                 session,
                 f"/boards/{board_id}/shapes",
                 headers,
@@ -109,7 +122,7 @@ async def create_miro_manifestation_board(
 
         # Personalized Quote Banner
         tasks.append(
-            _miro_post(
+            write_item(
                 session,
                 f"/boards/{board_id}/shapes",
                 headers,
@@ -135,7 +148,7 @@ async def create_miro_manifestation_board(
         for idx, theme_key in enumerate(themes[:4]):
             img_url = VISION_IMAGE_URLS.get(theme_key, VISION_IMAGE_URLS["studio"])
             tasks.append(
-                _miro_post(
+                write_item(
                     session,
                     f"/boards/{board_id}/images",
                     headers,
@@ -149,7 +162,7 @@ async def create_miro_manifestation_board(
 
         # 2026 Grounding Feat & 2027 Vision Cards
         tasks.append(
-            _miro_post(
+            write_item(
                 session,
                 f"/boards/{board_id}/shapes",
                 headers,
@@ -173,7 +186,7 @@ async def create_miro_manifestation_board(
             )
         )
         tasks.append(
-            _miro_post(
+            write_item(
                 session,
                 f"/boards/{board_id}/shapes",
                 headers,
@@ -202,7 +215,7 @@ async def create_miro_manifestation_board(
         sticky_x_start = -((len(affirmations[:4]) - 1) * 230) / 2
         for idx, aff in enumerate(affirmations[:4]):
             tasks.append(
-                _miro_post(
+                write_item(
                     session,
                     f"/boards/{board_id}/sticky_notes",
                     headers,
@@ -220,7 +233,7 @@ async def create_miro_manifestation_board(
 
         if grounding:
             tasks.append(
-                _miro_post(
+                write_item(
                     session,
                     f"/boards/{board_id}/sticky_notes",
                     headers,
@@ -251,7 +264,7 @@ async def create_miro_manifestation_board(
         if isinstance(words, list):
             notes.append(("Words for how it felt", ", ".join(word for word in words if isinstance(word, str))))
         for index, (label, value) in enumerate((label, value) for label, value in notes if isinstance(value, str) and value.strip()):
-            tasks.append(_miro_post(
+            tasks.append(write_item(
                 session, f"/boards/{board_id}/sticky_notes", headers, {
                     "data": {"content": f"<p><strong>{label}</strong></p><p>{escape(value[:1200])}</p>", "shape": "rectangle"},
                     "position": {"x": -280 if index % 2 == 0 else 280, "y": 860 + (index // 2) * 200, "origin": "center"},
@@ -259,13 +272,14 @@ async def create_miro_manifestation_board(
                 }
             ))
 
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-        created_count = sum(1 for r in results if not isinstance(r, Exception))
+        results = await asyncio.gather(*tasks)
+        failed_item_types = [result for result in results if isinstance(result, str)]
 
         return {
             "board_id": board_id,
             "view_link": view_link,
             "embed_url": f"https://miro.com/app/live-embed/{board_id}/?embedMode=view_only_without_ui",
-            "items_created": created_count,
+            "items_created": len(tasks) - len(failed_item_types),
             "items_expected": len(tasks),
+            "failed_item_types": failed_item_types,
         }
