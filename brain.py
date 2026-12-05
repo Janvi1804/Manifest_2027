@@ -304,6 +304,7 @@ class HeroBrain:
         "bored", "sleepy", "skip", "pass", "none", "nope", "yeah", "yes", "no",
         "where", "what", "when", "why", "how", "who", "which", "calm", "quiet",
         "maybe", "balcony", "morning", "coffee", "work", "actually", "really",
+        "not", "able", "already", "mentioned",
     }
 
     @classmethod
@@ -350,9 +351,8 @@ class HeroBrain:
         facts = self.memory.export_manifestation_dict()
         prior = facts.get("pride_2026", "").strip().rstrip(".!?")
         if prior:
-            prior = re.sub(r"^I\s+", "you ", prior)
             if len(prior.split()) <= 15:
-                return f"{greeting} {purpose} {prior[0].upper() + prior[1:]}. What part of that stayed with you?"
+                return f'{greeting} {purpose} You wrote, "{prior}." What made that a moment you were proud of?'
         if facts.get("pride_2027"):
             return f"{greeting} {purpose} What drew you to the version of 2027 you wrote about?"
         return f"{greeting} {purpose} What's on your mind today?"
@@ -415,6 +415,22 @@ class HeroBrain:
         ))
 
     @staticmethod
+    def _wants_recap(message: str) -> bool:
+        return bool(re.search(
+            r"\b(?:give (?:me )?a summary|what (?:have i|did i|i have) (?:said|say|tell|told)(?: you)?|"
+            r"what all i told you|recap what i (?:said|shared)|summari[sz]e what i (?:said|shared))\b",
+            message, re.I,
+        ))
+
+    @staticmethod
+    def _wants_character_suggestion(message: str) -> bool:
+        return bool(re.search(
+            r"\b(?:you suggest|suggest (?:a |the |one )?(?:character name|name|nickname|title)|"
+            r"what would you (?:call|name) (?:her|him|them|this version))\b",
+            message, re.I,
+        ))
+
+    @staticmethod
     def _wants_coaching(user_msg: str) -> bool:
         return bool(re.search(
             r"\b(?:what should i do|should i|whether i should|which would you|give me (?:\w+ )?options|"
@@ -469,6 +485,7 @@ class HeroBrain:
             "i cannot get it", "cannot get it", "can't get it", "cant get it",
             "don't get it", "dont get it", "didn't get that", "didnt get that",
             "didn't understand", "didnt understand", "don't understand", "dont understand",
+            "not able to understand", "can't understand", "cannot understand", "question you're asking",
             "can you explain", "could you explain", "ask that differently", "rephrase",
             "samjha nahi", "samajh nahi", "kya matlab", "matlab kya",
         )
@@ -991,6 +1008,7 @@ class HeroBrain:
             self._wants_miro_handoff(clean)
             or self._is_explicit_close_or_mirror(clean)
             or self._is_clarification_request(clean)
+            or self._wants_recap(clean)
             or re.match(
                 r"^(?:yes|yeah|yep|haan|ha|ji)?[\s,!.]*(?:that(?:'s| is)?\s+(?:completely\s+)?true|feels\s+(?:completely\s+)?true|make sure\b)",
                 msg_l,
@@ -999,7 +1017,7 @@ class HeroBrain:
             return
 
         signals = {
-            "blockers": r"\b(?:worried|afraid|scared|concerned|too expensive|can't afford|holding me back|get in the way)\b",
+            "blockers": r"\b(?:worried|afraid|scared|concerned|low confidence|lack(?:ed)? confidence|too expensive|can't afford|holding me back|get in the way)\b",
             "people": r"\b(?:my (?:team|mentor|collaborator|partner|colleague|friend|sister|brother) |work with |ask .{2,40} for help\b)",
             "time_energy": r"\b(?:my energy|time to spare|hours? a week|after work|before work|i have time|too tired|home for dinner)\b",
             "thinking_habits": r"\b(?:i (?:tend to|like to|prefer to|usually) (?:test|build|think|try|work|start|collaborate))\b",
@@ -1019,10 +1037,12 @@ class HeroBrain:
             r"(anxious|worried|scared|relieved|sad|excited|happy|proud|overwhelmed|tired|hopeful|calm|angry|frustrated)\b",
             clean.lower().replace("’", "'"),
         )
-        if feeling:
+        confidence = re.search(r"\bi (?:have|had|felt) (?:so |very |really )?(low confidence)\b", clean, re.I)
+        if feeling or confidence:
+            emotion_word = (feeling or confidence)[1].lower()
             words = self.memory.export_manifestation_dict().get("emotion_note", "").split(", ")
-            words = [word for word in words if word and word != feeling[1]]
-            words.append(feeling[1])
+            words = [word for word in words if word and word != emotion_word]
+            words.append(emotion_word)
             self.memory.set_manifestation_insight("emotion_note", ", ".join(words[-4:]), turn_idx, clean)
 
         # Keep a factual statement before a request, without using the request itself as board content.
@@ -1062,6 +1082,22 @@ class HeroBrain:
                 "give this", "name for this",
             )
         )
+        if self._wants_character_suggestion(clean) and (is_nickname_prompt or self.memory.manifestation.get("movie_scene")):
+            self.memory.set_manifestation_insight("requests", "Suggest a name for my 2027 character.", turn_idx, clean)
+            return
+
+        previous_reply = next((h["text"] for h in reversed(hist_for_prev) if h.get("speaker") == "hero"), "")
+        last_user = next((h["text"] for h in reversed(hist_for_prev) if h.get("speaker") == "user"), "")
+        suggested_name = re.search(r'\b(?:How about|What about|Let.s call (?:her|him|them))\s+["“]([^"”]{2,40})["”]', previous_reply, re.I)
+        awaiting_name_confirmation = self._wants_character_suggestion(last_user) or "does that feel like you?" in prev_hero
+        if suggested_name and awaiting_name_confirmation and re.fullmatch(
+            r"(?:yes|yeah|yep|sure|i like (?:that|it)|love (?:that|it)|sounds (?:good|right)|that works)"
+            r"(?:[\s,.!]+(?:i like (?:that|it)|sounds (?:good|right)|that works))?[.! ]*",
+            msg_l,
+        ):
+            self.memory.set_manifestation_insight("character_name", suggested_name[1], turn_idx, clean, explicit=True, confidence=1.0)
+            self._field_latest_turn["character_name"] = turn_idx
+            return
         is_alter_ego_utterance = bool(
             re.search(r"\b(?:rakh\s*do|rakhna|alter\s*ego|version\s+of\s+me|character\s+name)\b", msg_l)
         )
@@ -1097,15 +1133,6 @@ class HeroBrain:
                 self.memory.set_manifestation_insight("character_name", ae_val, turn_idx, clean, explicit=True, confidence=0.92)
                 self._field_latest_turn["character_name"] = turn_idx
 
-        if not self.memory.manifestation.get("character_name"):
-            hero_sug = re.search(
-                r"(?:let's call (?:him|her|them)|we'll call (?:him|her|them)|call (?:him|her|them))\s+([A-Z][A-Za-z0-9\-']*(?:\s+[A-Z][A-Za-z0-9\-']*){0,2})",
-                next((h["text"] for h in reversed(self.history[:-1]) if h.get("speaker") == "hero"), ""),
-            )
-            if hero_sug and not any(w in msg_l for w in ("skip", "don't want", "dont want", "no", "not that")):
-                self.memory.set_manifestation_insight("character_name", hero_sug.group(1).strip(" .,\""), turn_idx, clean, explicit=False, confidence=0.85)
-                self._field_latest_turn["character_name"] = turn_idx
-
         # Positive-only "call me X" / "call that version X" / "go with X" (never match "don't call me X")
         nick_matches = []
         for m in re.finditer(
@@ -1135,7 +1162,8 @@ class HeroBrain:
         if is_nickname_prompt and len(clean.split()) <= 10:
             nick_m = re.search(r"(?:call (?:me|him|her)|name (?:him|her|it)|maybe)\s+[\"']?([A-Za-z0-9\-\s]{2,35})[\"']?", clean, re.IGNORECASE)
             nick_val = (nick_m.group(1) if nick_m else clean).strip(" .!\"'")
-            if nick_val and not any(w in nick_val.lower() for w in ("skip", "don't want", "dont want", "no nickname")):
+            if (nick_val and not re.search(r"\b(?:skip|don't|dont|not sure|no nickname|suggest|yes|yeah)\b", nick_val, re.I)
+                    and not re.match(r"^(?:i |my (?:ideal|goal)|in 2027|next year)", nick_val, re.I)):
                 self.memory.set_manifestation_insight("character_name", nick_val, turn_idx, clean, explicit=True, confidence=0.9)
                 self._field_latest_turn["character_name"] = turn_idx
 
@@ -1264,7 +1292,9 @@ class HeroBrain:
             return
         if (len((user_msg or "").split()) < 6 or self._wants_direct_answer(user_msg)
                 or self._wants_miro_handoff(user_msg) or self._is_explicit_close_or_mirror(user_msg)
-                or self._is_board_correction(user_msg) or self._wants_to_skip(user_msg)):
+                or self._is_board_correction(user_msg) or self._wants_to_skip(user_msg)
+                or self._is_clarification_request(user_msg) or self._wants_recap(user_msg)
+                or self._wants_character_suggestion(user_msg)):
             return
         # Preserve primary Gemini conversational capacity when Groq is unset
         if use_gemini and (any(t == turn_idx for t in self._field_latest_turn.values()) or len(self.model_metrics["failures"]) > 0):
@@ -1368,6 +1398,7 @@ class HeroBrain:
             utext = (entry.get("text") or "").strip()
             ul = utext.lower()
             if (not utext or self._wants_direct_answer(utext) or self._is_clarification_request(utext)
+                    or self._wants_recap(utext) or self._wants_character_suggestion(utext)
                     or self._wants_miro_handoff(utext) or self._is_explicit_close_or_mirror(utext)
                     or self._is_board_correction(utext) or self._wants_to_skip(utext)):
                 continue
@@ -1386,9 +1417,10 @@ class HeroBrain:
                     self.memory.set_manifestation_insight("movie_scene", utext, idx + 1, utext, explicit=False, confidence=0.8)
                     bd = self.manifestation_data
 
-    def _build_mirror_summary(self) -> str:
+    def _build_mirror_summary(self, *, save_snapshot: bool = True) -> str:
         facts = self.memory.export_manifestation_dict()
-        self.mirror_snapshot = facts
+        if save_snapshot:
+            self.mirror_snapshot = facts
 
         def quote(field: str) -> str:
             value = facts[field].strip().rstrip(".!?")
@@ -1406,10 +1438,12 @@ class HeroBrain:
             pieces.append(f"The scene you chose was: {quote('movie_scene')}")
         elif facts.get("character_name"):
             pieces.append(f"We called that version of you {facts['character_name']}.")
+        if facts.get("pride_2026"):
+            pieces.append(f"Here's what you were proud of in 2026: {quote('pride_2026')}")
         if facts.get("grounding_story"):
-            pieces.append(f"And you've already shown some of that in real life: {quote('grounding_story')}")
-        elif facts.get("pride_2026"):
-            pieces.append(f"You also wanted to remember this about 2026: {quote('pride_2026')}")
+            pieces.append(f"You've already shown some of that in real life: {quote('grounding_story')}")
+        if not save_snapshot and facts.get("blockers"):
+            pieces.append(f"You also told me what felt hard: {quote('blockers')}")
         if not pieces:
             return "Thank you for spending a few minutes here with me."
         return " ".join(pieces)
@@ -1434,8 +1468,38 @@ class HeroBrain:
         stop_now = bool(re.search(r"\b(?:(?:finish|close|export) anyway|(?:stop|end) the call now|i want to stop now)\b", text)) or (
             wants_close and "no more questions" in text
         )
+        facts = self.memory.export_manifestation_dict()
         if self._elapsed_seconds() >= 540:
-            return self._finish_conversation(include_mirror=not self.mirror_text_sent)
+            return self._finish_conversation(include_mirror=not self.mirror_text_sent or self.mirror_snapshot != facts)
+        if self._wants_recap(message) and not wants_close:
+            return self._build_mirror_summary(save_snapshot=False)
+        if self._is_clarification_request(message):
+            if facts.get("pride_2026") and "moment you were proud of" in self._last_substantive_question:
+                return "I was asking about what you wrote for 2026. What made that a moment you felt proud of?"
+            if facts.get("movie_scene"):
+                return ("I meant a short name for the person you pictured. What would you call that version of yourself?"
+                        if not facts.get("character_name") else GROUNDING_INVITATION)
+            return "I meant one moment in the 2027 you want. Where are you when it happens?"
+        if self._wants_character_suggestion(message) and facts.get("movie_scene"):
+            leadership_scene = re.search(r"\b(?:my (?:own )?company|my employees|lead(?:ing)? (?:a|my|the) team)\b", facts["movie_scene"], re.I)
+            if leadership_scene:
+                return 'How about "The Architect"? It fits the person you pictured building something of their own. Does that feel like you?'
+            return 'How about "The Builder"? It feels right for someone making that scene their own. Does that feel like you?'
+        if (facts.get("character_name") and facts.get("movie_scene") and not facts.get("grounding_story")
+                and re.search(r'\b(?:How about|What about)\s+["“]', self._last_substantive_question, re.I)
+                and re.match(r"^(?:yes|yeah|yep|i like|love that|that works)\b", text)):
+            return f"{facts['character_name']} it is. {GROUNDING_INVITATION}"
+        if facts.get("movie_scene") and re.search(
+            r"\bi (?:didn't|did not|never) say (?:that )?i (?:have |had )?(?:built|started|own|owned)\b", text
+        ):
+            return "Thanks for catching that. The company is part of your 2027 vision. We'll keep it there."
+        if (facts.get("movie_scene") and not facts.get("character_name")
+                and self._field_latest_turn.get("movie_scene") == self.turn_count
+                and facts["movie_scene"] != facts.get("pride_2027") and "2027" in text):
+            return "Let's stay in that scene for a beat. What would you call the version of you we just pictured?"
+        if (facts.get("character_name") and not facts.get("grounding_story")
+                and re.search(r"\bcontinue (?:with (?:your |the )?)?(?:questions|manifestation)\b", text)):
+            return GROUNDING_INVITATION
         if self._is_board_correction(message) or self._is_not_ready_or_correction(message):
             if self.phase == "MIRROR" and self._is_board_correction(message):
                 return self._build_mirror_summary() + " Take a moment with that."
@@ -1450,7 +1514,6 @@ class HeroBrain:
         if stop_now or (wants_close and self.asked_for_finish_evidence):
             return self._finish_conversation(include_mirror=True)
 
-        facts = self.memory.export_manifestation_dict()
         if (not message.strip() and self._elapsed_seconds() >= 480
                 and not facts.get("grounding_story") and not self.asked_for_finish_evidence
                 and "grounding_story" not in self.skipped_fields):
@@ -1591,6 +1654,9 @@ class HeroBrain:
     def _finalize_turn(
         self, hero_response: str, source: str, was_interrupted: bool, emotion_meta: Dict[str, Any], prosody_meta: Dict[str, Any]
     ) -> Dict[str, Any]:
+        if (source == "ceremonial" and not self.is_finished and self.history
+                and self.history[-1]["speaker"] == "user" and self._is_clarification_request(self.history[-1]["text"])):
+            source = "clarification"
         self.history.append({"speaker": "hero", "text": hero_response})
         self.board_revision += 1
         self.memory.record_turn("hero", hero_response, {"source": source})

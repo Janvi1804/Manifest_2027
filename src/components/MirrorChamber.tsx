@@ -255,8 +255,6 @@ export default function MirrorChamber() {
   const vadHasSpeechRef = useRef(false);
   const vadSilenceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const whisperRecordingStartRef = useRef(0);
-  const idleCheckinTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const idleCheckinSentRef = useRef(false);
   const speechPlaybackTokenRef = useRef(0);
   const activeTtsControllersRef = useRef<Set<AbortController>>(new Set());
   const currentSpeakingFullTextRef = useRef("");
@@ -344,13 +342,6 @@ export default function MirrorChamber() {
     []
   );
 
-  const clearIdleCheckinTimer = useCallback(() => {
-    if (idleCheckinTimerRef.current) {
-      clearTimeout(idleCheckinTimerRef.current);
-      idleCheckinTimerRef.current = null;
-    }
-  }, []);
-
   const stopAudio = useCallback((reason: string = "explicit_stop") => {
     speechPlaybackTokenRef.current += 1;
     lastPlaybackStopReasonRef.current = reason;
@@ -410,7 +401,6 @@ export default function MirrorChamber() {
   const stopRecognitionSafe = useCallback(() => {
     // Invalidate any in-flight MediaRecorder session BEFORE stopping so stale onstop callbacks never submit STT
     activeRecordingSessionIdRef.current += 1;
-    clearIdleCheckinTimer();
     if (restartTimerRef.current) {
       clearTimeout(restartTimerRef.current);
       restartTimerRef.current = null;
@@ -439,7 +429,7 @@ export default function MirrorChamber() {
       } catch {}
     }
     isRecognitionRunningRef.current = false;
-  }, [clearIdleCheckinTimer]);
+  }, []);
 
   const stopWhisperStream = useCallback(() => {
     stopRecognitionSafe();
@@ -585,42 +575,6 @@ export default function MirrorChamber() {
       isCeremonyFinishedRef.current ? "emerald" : "slate"
     );
   }, [stopAudio, stopWhisperStream, updateStatus]);
-
-  const scheduleIdleCheckin = useCallback(() => {
-    clearIdleCheckinTimer();
-    if (
-      idleCheckinSentRef.current ||
-      !isCallActiveRef.current ||
-      isMicUnavailableRef.current ||
-      isMutedRef.current ||
-      isHeroSpeakingRef.current ||
-      isTurnInFlightRef.current ||
-      isCeremonyFinishedRef.current
-    )
-      return;
-
-    idleCheckinTimerRef.current = setTimeout(() => {
-      idleCheckinTimerRef.current = null;
-      if (
-        idleCheckinSentRef.current ||
-        vadHasSpeechRef.current ||
-        !isCallActiveRef.current ||
-        isMicUnavailableRef.current ||
-        isMutedRef.current ||
-        isHeroSpeakingRef.current ||
-        isTurnInFlightRef.current ||
-        isCeremonyFinishedRef.current
-      )
-        return;
-
-      idleCheckinSentRef.current = true;
-      stopRecognitionSafe();
-      const checkMsg =
-        "Hey, are you still there? Take all the time you need.";
-      appendMessage("hero", checkMsg);
-      playSpeechRef.current(checkMsg);
-    }, 25000);
-  }, [appendMessage, clearIdleCheckinTimer, stopRecognitionSafe]);
 
   const applyTurnResponse = useCallback(
     (data: TurnApiResponse, skipAudio = false) => {
@@ -1009,12 +963,27 @@ export default function MirrorChamber() {
     if (!isCallActive || isCeremonyFinished || !callStartedAtRef.current) return;
     const elapsed = Date.now() - callStartedAtRef.current;
     const remaining = Math.max(0, 540_000 - elapsed);
+    const hasPendingSpeech = () => Boolean(
+      (vadHasSpeechRef.current &&
+        (mediaRecorderRef.current?.state === "recording" || audioChunksRef.current.length > 0)) ||
+      accumulatedTranscriptRef.current.trim() || lastInterimTranscriptRef.current.trim()
+    );
     const reminder = elapsed < 480_000 ? setTimeout(() => {
-      if (!isTurnInFlightRef.current && !isHeroSpeakingRef.current && !boardDataRef.current.grounding_story) {
+      if (!isTurnInFlightRef.current && !isHeroSpeakingRef.current &&
+          !hasPendingSpeech() && !boardDataRef.current.grounding_story) {
         void sendTurn("", false, 0);
       }
     }, 480_000 - elapsed) : undefined;
-    const timer = setTimeout(() => { void sendTurn("", false, 0, true); }, remaining);
+    const finishWhenReady = () => {
+      if (isCeremonyFinishedRef.current || !isCallActiveRef.current) return;
+      // Let the last utterance reach the board before an empty closing turn.
+      if (isTurnInFlightRef.current || isHeroSpeakingRef.current || hasPendingSpeech()) {
+        timer = setTimeout(finishWhenReady, 200);
+        return;
+      }
+      void sendTurn("", false, 0);
+    };
+    let timer = setTimeout(finishWhenReady, remaining);
     return () => {
       clearTimeout(timer);
       if (reminder !== undefined) clearTimeout(reminder);
@@ -1494,7 +1463,6 @@ export default function MirrorChamber() {
     recorder.start(120);
     setCoreState("core-listening");
     updateStatus("Hero is listening (Whisper HD)... (Speak freely)", "emerald");
-    scheduleIdleCheckin();
 
     const analyser = ctx?._analyser;
     if (!analyser) return;
@@ -1553,8 +1521,6 @@ export default function MirrorChamber() {
           Date.now() - speechCandidateStart >= SPEECH_SUSTAIN_MS
         ) {
           vadHasSpeechRef.current = true;
-          idleCheckinSentRef.current = false;
-          clearIdleCheckinTimer();
           utteranceStartTimeRef.current = Date.now();
           updateStatus("Hearing your voice (Whisper HD)...", "cyan");
         }
@@ -1600,10 +1566,8 @@ export default function MirrorChamber() {
     };
     vadRafIdRef.current = requestAnimationFrame(monitorVolume);
   }, [
-    clearIdleCheckinTimer,
     initSpeechRecognition,
     initWhisperVAD,
-    scheduleIdleCheckin,
     sendVoiceTurn,
     updateStatus,
   ]);

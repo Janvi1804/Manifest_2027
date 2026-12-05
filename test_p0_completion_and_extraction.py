@@ -4,6 +4,78 @@ import time
 import brain as brain_mod
 from brain import HeroBrain, _record_provider_cooldown, _PROVIDER_COOLDOWN_UNTIL, _PROVIDER_LAST_ERROR
 from config import CEREMONIAL_CLOSE_STATEMENT
+import miro_service
+
+
+def test_architect_transcript_keeps_the_confirmed_name_and_last_story_through_miro(monkeypatch):
+    monkeypatch.setattr(brain_mod, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(brain_mod, "GROQ_API_KEY", "")
+    brain = HeroBrain({
+        "user_name": "Janvi",
+        "pride2026": "Leaving my toxic job without any backup plan.",
+        "pride2027": "Creative freedom, clarity and believing that things will work out in my favor.",
+    })
+    scene = "on a random tuesday in 2027 i am sitting in my own cabin in my company and having a meeting with my employees"
+    story = "i lead a team in my internship and we completed a project before deadline my team was the first one to complete the project"
+    placement = "i was prepared but i had so low confidence that even if i was clearing all the rounds i got stuck during interview"
+    writes = []
+
+    async def post_miro(session, path, headers, payload):
+        writes.append(payload)
+        return {"id": "qa-board"}
+
+    monkeypatch.setattr(miro_service, "_miro_post", post_miro)
+
+    async def run():
+        async def say(message=""):
+            return [event async for event in brain.stream_turn_async(message)]
+
+        opening = (await say())[-1]["payload"]
+        assert "You wrote," in opening["hero_response"]
+        clarification = (await say("i am not able to understand the question you're asking"))[-1]["payload"]
+        assert "what you wrote for 2026" in clarification["hero_response"]
+        assert clarification["manifestation_board"]["user_name"] == "Janvi"
+        await say("no my name is already mentioned janvi remember")
+        await say(scene)
+        proposed = (await say("i don't kno you suggest"))[-1]["payload"]
+        assert '"The Architect"' in proposed["hero_response"]
+        assert not proposed["manifestation_board"]["character_name"]
+        accepted = (await say("yeah i like that"))[-1]["payload"]
+        assert accepted["manifestation_board"]["character_name"] == "The Architect"
+        await say("yes when i was preparing for placements during my college")
+        await say(placement)
+        await say("i didn't say that i have built my own company i said that ki 2027 mai mujhe apni company own krni h")
+        recap = (await say("what i said give a summary what all i told you in this conversation"))[-1]["payload"]
+        assert "low confidence" in recap["hero_response"]
+        assert recap["manifestation_board"]["goals"]["mirror"] == "open"
+        assert not recap["is_finished"]
+        await say("yes continue with your manifestation questions")
+        brain.context["elapsed_seconds"] = 540
+        events = await say(story)
+        reflected, closing, done = events
+        assert "The Architect" in reflected["text"]
+        assert "my internship" in reflected["text"]
+        assert "first one to complete the project" in reflected["text"]
+        assert closing["text"] == CEREMONIAL_CLOSE_STATEMENT
+        assert closing["pause_before_ms"] >= 2000
+        assert done["payload"]["is_finished"]
+        board = done["payload"]["manifestation_board"]
+        assert board["movie_scene"] == scene
+        assert board["grounding_story"] == story
+        assert board["blockers"] == placement
+        assert "low confidence" in board["emotion_words"]
+        assert "Suggest a name" in board["requests"]
+        assert set(board["goals"].values()) == {"covered"}
+        assert len(board["goals"]) == 7
+        assert not board["partial"]
+
+        exported = await miro_service.create_miro_manifestation_board(board, "qa-token")
+        assert exported["items_created"] == exported["items_expected"]
+        contents = [payload.get("data", {}).get("content", "") for payload in writes]
+        assert any("The Architect" in content for content in contents)
+        assert any("Grounding Proof" in content and story in content for content in contents)
+
+    asyncio.run(run())
 
 
 def test_correction_updates_only_the_original_board_fact(monkeypatch):
