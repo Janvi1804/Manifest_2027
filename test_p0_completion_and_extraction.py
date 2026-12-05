@@ -137,15 +137,20 @@ def test_repeated_questions_are_removed_from_streamed_and_final_text(monkeypatch
 
     monkeypatch.setattr(brain, "_stream_gemini_tokens", stream)
     monkeypatch.setattr(brain, "_run_llm_semantic_extraction_async", no_extraction)
-    expected = "Making chai before class sounds like a lovely ritual."
+    first_sentence = "Making chai before class sounds like a lovely ritual."
 
     async def run():
         events = [event async for event in brain.stream_turn_async("I would make chai before the first class.")]
-        assert [event["text"] for event in events if event["event"] == "segment"] == [expected]
-        assert events[-1]["payload"]["hero_response"] == expected
+        segments = [event["text"] for event in events if event["event"] == "segment"]
+        assert segments[0] == first_sentence
+        assert len(segments) == 3
+        assert all("?" not in segment for segment in segments)
+        assert events[-1]["payload"]["hero_response"] == " ".join(segments)
 
+    direct = brain._post_process_reply(f"{first_sentence} {question}", "I would make chai before the first class.")
+    assert len(brain_mod._SPOKEN_SENTENCE_BREAK.split(direct)) == 3
+    assert "?" not in direct
     asyncio.run(run())
-    assert brain._post_process_reply(f"{expected} {question}", "I would make chai before the first class.") == expected
 
 
 def test_normal_reply_limits_match_in_stream_and_text(monkeypatch):

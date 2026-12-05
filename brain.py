@@ -166,6 +166,7 @@ CONVERSATIONAL STYLE & LEADERSHIP:
 - Always reply in simple, everyday English — even if the user speaks or writes in Hindi or Hinglish (understand Hindi/Hinglish completely, including Indian names and context, and reply in plain English only).
 - Start with what they actually said. Let them steer and leave space for them to continue. Ask at most one question, and make it about a single thing. Ask only when it adds something genuinely new. Treat details already shared anywhere in the conversation as answered. If they ask for fewer questions, skip, correct a detail, or want to wrap up, respect that immediately.
 - In a normal turn, use three or four short, complete sentences. Give each sentence a job: react to a real detail, add a grounded thought, or make one gentle invitation. Use familiar words and one idea per sentence. Leave out filler and repeated paraphrases. If you ask a question, it counts as one of the sentences.
+- When you choose to listen instead of asking another question, use three short statements. Use concrete, everyday language for the detail they shared.
 - Vary your response structure naturally — never repeat an "acknowledgment → paraphrase → question" formula on every turn. Mix direct reactions, brief observations, grounded opinions, and purposeful questions.
 - Stick strictly to the actual facts the user gave. Never invent struggles they didn't mention (e.g., if they said financially it was a good year, do not say they struggled to keep a business afloat). If an utterance is garbled or doesn't make sense in context, NEVER guess or invent a lifestyle/emotional meaning — politely ask them to repeat it while keeping the current topic.
 - Never get stuck paraphrasing the same struggle or emotion across turns. Once a point is understood, offer a fresh angle or transition naturally toward 2027, an everyday scene, future identity, or real proof.
@@ -1663,7 +1664,37 @@ class HeroBrain:
             trimmed = self._recover_from_truncated_reply(clean)
             clean = trimmed if trimmed else self._fallback_turn(user_msg_clean, self.memory.language)
         clean = self._filter_reply_questions(clean, user_msg_clean)
-        return clean or self._filter_reply_questions(self._fallback_turn(user_msg_clean, self.memory.language), user_msg_clean) or "We can take our time with this."
+        if not clean:
+            clean = self._filter_reply_questions(self._fallback_turn(user_msg_clean, self.memory.language), user_msg_clean)
+        return " ".join([clean, *self._normal_reply_continuation(clean)]).strip()
+
+    def _normal_reply_continuation(self, reply: str) -> List[str]:
+        if self.phase != "CONVERSATION" or not reply:
+            return []
+        needed = 3 - len(_SPOKEN_SENTENCE_BREAK.split(reply))
+        if needed <= 0:
+            return []
+
+        facts = self.memory.export_manifestation_dict()
+        if _SPOKEN_QUESTION_END.search(reply):
+            options = ("Take a second if you want.", "An everyday example is fine.")
+        elif facts.get("character_name") and not facts.get("grounding_story"):
+            options = (
+                "One moment from that time could help us see the connection.",
+                "Even one small thing you did can show us what was already there.",
+            )
+        elif facts.get("pride_2027") and not facts.get("movie_scene"):
+            options = (
+                "We can picture one ordinary day in that life.",
+                "A small detail can make it easier to imagine.",
+            )
+        else:
+            options = (
+                "We can stay with this part for a moment.",
+                "If there's more you wanted to say about it, there's room for that.",
+            )
+        recent_replies = " ".join(turn["text"] for turn in self.history[-6:] if turn["speaker"] == "hero")
+        return [sentence for sentence in options if sentence not in reply and sentence not in recent_replies][:needed]
 
     def _finalize_turn(
         self, hero_response: str, source: str, was_interrupted: bool, emotion_meta: Dict[str, Any], prosody_meta: Dict[str, Any]
@@ -1906,6 +1937,12 @@ class HeroBrain:
             if leftover:
                 spoken_segments.append(leftover)
                 yield {"event": "segment", "text": leftover, "index": seg_idx, "ttft_ms": ttft_ms}
+                seg_idx += 1
+
+        for sentence in self._normal_reply_continuation(" ".join(spoken_segments)):
+            spoken_segments.append(sentence)
+            yield {"event": "segment", "text": sentence, "index": seg_idx, "ttft_ms": ttft_ms}
+            seg_idx += 1
 
         complete_reply = " ".join(spoken_segments) if spoken_segments else self._post_process_reply("".join(full_tokens), user_msg_clean)
         if not spoken_segments:
