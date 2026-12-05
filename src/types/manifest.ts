@@ -27,6 +27,7 @@ export interface ManifestationBoardData {
   pride_2027?: string;
   grounding_story?: string;
   partial?: boolean;
+  revision?: number;
   blockers?: string;
   requests?: string;
   emotion_words?: string[];

@@ -267,6 +267,11 @@ class MiroCreateRequest(BaseModel):
     miro_token: Optional[str] = None
 
 
+def _board_revision(board: Dict[str, Any]) -> int:
+    value = board.get("revision")
+    return value if type(value) is int and value >= 0 else 0
+
+
 @app.get("/api/miro/status")
 async def miro_status():
     return JSONResponse({"miro_configured": bool(MIRO_ACCESS_TOKEN)})
@@ -290,7 +295,9 @@ async def create_miro_board(req: MiroCreateRequest):
                     return JSONResponse({"success": True, **brain.miro_board_result})
                 await brain.flush_pending_extractions()
                 submitted_goals = merged_board.get("goals") or {}
-                if brain.is_finished or not isinstance(submitted_goals, dict) or submitted_goals.get("close") != "covered":
+                submitted_is_final = isinstance(submitted_goals, dict) and submitted_goals.get("close") == "covered"
+                if (not submitted_is_final or
+                        (brain.is_finished and brain.board_revision >= _board_revision(merged_board))):
                     snapshot = brain.manifestation_data
                     merged_board.update({
                         key: value for key, value in snapshot.items()
@@ -543,10 +550,14 @@ def _get_or_restore_brain(
     if not sess_id or sess_id.strip() in ["", "default"]:
         sess_id = f"sess_{uuid.uuid4().hex[:12]}"
 
-    if sess_id not in SESSION_STORE:
+    board = (context or {}).get("manifestation_board")
+    submitted_revision = _board_revision(board) if isinstance(board, dict) else 0
+    cached_brain = SESSION_STORE.get(sess_id)
+    if cached_brain is None or submitted_revision > cached_brain.board_revision:
         brain = HeroBrain(context=context or {})
-        if context and isinstance(context.get("manifestation_board"), dict):
-            for k, v in context["manifestation_board"].items():
+        brain.board_revision = submitted_revision
+        if isinstance(board, dict):
+            for k, v in board.items():
                 if k in brain.memory.manifestation and isinstance(v, str) and v:
                     if k == "grounding_story" and not brain._has_grounding_evidence(v):
                         continue
@@ -584,9 +595,10 @@ def _get_or_restore_brain(
                     brain.mirror_text_sent = True
                     brain.is_finished = True
                     brain.mirror_snapshot = brain.memory.export_manifestation_dict()
+        brain.turn_count = max(submitted_revision - 1, sum(turn["speaker"] == "user" for turn in brain.history))
         SESSION_STORE[sess_id] = brain
     else:
-        brain = SESSION_STORE[sess_id]
+        brain = cached_brain
         if context:
             brain.context.update(context)
 

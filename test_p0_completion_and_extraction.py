@@ -194,6 +194,41 @@ def test_deadline_offers_grounding_then_closes_as_partial(monkeypatch):
     assert done["manifestation_board"]["partial"]
 
 
+def test_serverless_continuation_restores_corrected_snapshot_before_close_and_export(monkeypatch):
+    import app as api
+
+    monkeypatch.setattr(api, "MIRO_ACCESS_TOKEN", "test-token")
+    old = "In 2026 I led four volunteers through the library opening. We opened on Saturday."
+    corrected = old.replace("four", "three")
+    stale = HeroBrain()
+    stale.board_revision = 4
+    stale.memory.set_manifestation_insight("grounding_story", old, 3, old)
+    stale.phase = "MIRROR"
+    stale.mirror_text_sent = True
+    stale.mirror_snapshot = stale.memory.export_manifestation_dict()
+    monkeypatch.setitem(api.SESSION_STORE, "worker-test", stale)
+    submitted = {"revision": 5, "grounding_story": corrected}
+    context = {
+        "manifestation_board": submitted,
+        "recent_history": [{"speaker": "hero", "text": f"Here's what I heard. {corrected}"}],
+    }
+    _, resumed = api._get_or_restore_brain("worker-test", context, 6)
+    assert resumed is not stale
+    final = resumed.process_turn("Yes, please finish.")
+    assert final["manifestation_board"]["grounding_story"] == corrected
+
+    async def create_board(board, token):
+        assert board["grounding_story"] == corrected
+        return {"board_id": "test-board"}
+
+    # Export can reach a different worker still holding an older, finalized copy.
+    stale.is_finished = True
+    monkeypatch.setitem(api.SESSION_STORE, "worker-test", stale)
+    monkeypatch.setattr(api, "create_miro_manifestation_board", create_board)
+    request = api.MiroCreateRequest(session_id="worker-test", board_data=final["manifestation_board"])
+    assert asyncio.run(api.create_miro_board(request)).status_code == 200
+
+
 def test_seven_observed_live_extraction_defects():
     # 1, 2, 3, 6: Multi-turn Riya->Ri, sister's Canada aspiration, Boss Ri->Studio Ri, meta-check
     b = HeroBrain()

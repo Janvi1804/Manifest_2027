@@ -183,6 +183,7 @@ class HeroBrain:
         self.skipped_fields: set = set()
         self.mirror_text_sent = False
         self.current_stage = 1
+        self.board_revision = 0
         self.asked_for_finish_evidence = False
         self.close_requested = False
         self.mirror_snapshot: Optional[Dict[str, str]] = None
@@ -233,6 +234,7 @@ class HeroBrain:
         exported = dict(self.mirror_snapshot or self.memory.export_manifestation_dict())
         exported["emotion_words"] = self._derive_emotion_words()
         exported["provenance"] = self.memory.export_provenance()
+        exported["revision"] = self.board_revision
         exported["goals"] = self._goal_status(exported)
         exported["partial"] = self.is_finished and any(
             exported["goals"][goal] != "covered"
@@ -1590,6 +1592,7 @@ class HeroBrain:
         self, hero_response: str, source: str, was_interrupted: bool, emotion_meta: Dict[str, Any], prosody_meta: Dict[str, Any]
     ) -> Dict[str, Any]:
         self.history.append({"speaker": "hero", "text": hero_response})
+        self.board_revision += 1
         self.memory.record_turn("hero", hero_response, {"source": source})
         self.model_metrics["hero_turns"] += 1
         if hero_response.strip().endswith("?"):
