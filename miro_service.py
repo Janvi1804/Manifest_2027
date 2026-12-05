@@ -74,10 +74,13 @@ async def create_miro_manifestation_board(
             {
                 "name": (f"{user_name[:25]}'s 2027 " + ("Partial " if board_data.get("partial") else "") + "Vision Board")[:60],
                 "description": f"Created by Hero Voice Mirror • {char_name}",
+                "policy": {"sharingPolicy": {"access": "view"}},
             },
         )
         board_id = board_resp["id"]
         view_link = board_resp.get("viewLink") or f"https://miro.com/app/board/{board_id}/"
+        sharing = (board_resp.get("policy") or {}).get("sharingPolicy") or {}
+        public_view_only = sharing.get("access") == "view" and not sharing.get("accessPasswordRequired")
 
         # 2. Build items to place on the Miro canvas
         tasks = []
@@ -278,6 +281,7 @@ async def create_miro_manifestation_board(
         return {
             "board_id": board_id,
             "view_link": view_link,
+            "public_view_only": public_view_only,
             "embed_url": f"https://miro.com/app/live-embed/{board_id}/?embedMode=view_only_without_ui",
             "items_created": len(tasks) - len(failed_item_types),
             "items_expected": len(tasks),

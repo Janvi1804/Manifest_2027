@@ -164,6 +164,7 @@ export default function VisionBoard({
           embed_url: data.embed_url,
           items_created: data.items_created,
           items_expected: data.items_expected,
+          public_view_only: data.public_view_only,
         });
       }
     } catch {
@@ -292,6 +293,12 @@ export default function VisionBoard({
                   ? "Creating your board in Miro…"
                   : "Save this Vision Board as an interactive Miro board."}
               </p>
+              {miroResult?.public_view_only === true && (
+                <p className="text-[11px] text-slate-600">Anyone with the link can view this board.</p>
+              )}
+              {miroResult?.public_view_only === false && (
+                <p className="text-[11px] text-amber-800">Miro could not confirm public access. Check the board’s sharing settings.</p>
+              )}
             </div>
 
             {miroResult ? (

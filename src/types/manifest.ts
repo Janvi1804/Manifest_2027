@@ -79,6 +79,7 @@ export interface MiroBoardResult {
   embed_url: string;
   items_created: number;
   items_expected?: number;
+  public_view_only?: boolean;
 }
 
 export type StatusColor = "cyan" | "emerald" | "purple" | "amber" | "rose" | "slate";

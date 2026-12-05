@@ -22,6 +22,9 @@ def test_architect_transcript_keeps_the_confirmed_name_and_last_story_through_mi
 
     async def post_miro(session, path, headers, payload):
         writes.append(payload)
+        if path == "/boards":
+            assert payload["policy"]["sharingPolicy"] == {"access": "view"}
+            return {"id": "qa-board", "policy": {"sharingPolicy": {"access": "view"}}}
         return {"id": "qa-board"}
 
     monkeypatch.setattr(miro_service, "_miro_post", post_miro)
@@ -77,6 +80,7 @@ def test_architect_transcript_keeps_the_confirmed_name_and_last_story_through_mi
 
         exported = await miro_service.create_miro_manifestation_board(board, "qa-token")
         assert exported["items_created"] == exported["items_expected"]
+        assert exported["public_view_only"] is True
         contents = [payload.get("data", {}).get("content", "") for payload in writes]
         assert any("The Architect" in content for content in contents)
         assert any("Grounding Proof" in content and story in content for content in contents)

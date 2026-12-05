@@ -144,7 +144,7 @@ export default function PreCallQuestionnaire({
       </div>
 
       <p className="text-[11px] text-slate-500">
-        When you finish the conversation, your vision board summary is sent to Miro to create your board.
+        When the conversation ends, your summary becomes a Miro board. Anyone with the link can view it.
       </p>
       <div className="pt-2 flex justify-end">
         <button
