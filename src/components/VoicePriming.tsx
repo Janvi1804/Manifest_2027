@@ -4,19 +4,19 @@ import { useEffect, useRef, useState } from "react";
 import type { CeremonyContext } from "@/types/manifest";
 
 const cards = [
-  { key: "name", prompt: "What should we call you?" },
-  { key: "beginning", prompt: "How did your 2026 begin?" },
-  { key: "before_pride", caption: "Before July", prompt: "What’s one moment you’re proud of?", pride: true },
-  { key: "before_gratitude", caption: "Before July", prompt: "Who are you thankful to?" },
-  { key: "after_pride", caption: "After July", prompt: "What’s one moment you’re proud of?", pride: true },
-  { key: "after_gratitude", caption: "After July", prompt: "Who are you thankful to?" },
-  { key: "july", caption: "July", prompt: "And what happened in July?" },
-  { key: "ritual", prompt: "What’s a ritual you actually practise that carried you through?" },
-  { key: "gift", prompt: "What’s the big gift 2026 is handing you?" },
-  { key: "dream", prompt: "What’s your 2027 dream?" },
+  { key: "name", year: "2026", caption: "Before we begin", prompt: "What should we call you?" },
+  { key: "beginning", year: "2026", caption: "The beginning", prompt: "How did your 2026 begin?" },
+  { key: "before_pride", year: "2026", caption: "January–June", prompt: "What’s one moment you’re proud of?", pride: true },
+  { key: "before_gratitude", year: "2026", caption: "January–June", prompt: "Who are you thankful to?" },
+  { key: "after_pride", year: "2026", caption: "August–December", prompt: "What’s one moment you’re proud of?", pride: true },
+  { key: "after_gratitude", year: "2026", caption: "August–December", prompt: "Who are you thankful to?" },
+  { key: "july", year: "2026", caption: "July", prompt: "And what happened in July?" },
+  { key: "ritual", year: "2026", caption: "Looking back", prompt: "What’s a ritual you actually practise that carried you through?" },
+  { key: "gift", year: "2026", caption: "Year’s end", prompt: "What’s the big gift 2026 is handing you?" },
+  { key: "dream", year: "2027", caption: "Looking ahead", prompt: "What’s your 2027 dream?" },
   { key: "quote", prompt: "Begin it now" },
   { key: "journey", prompt: "Manifesting 2027 now" },
-  { key: "roar", prompt: "Say your 2027 dream like a speech." },
+  { key: "roar", year: "2027", caption: "The Roar", prompt: "Say your 2027 dream like a speech." },
 ] as const;
 
 type Stage = "idle" | "requesting" | "recording" | "transcribing";
@@ -45,6 +45,7 @@ export default function VoicePriming({ onStart, error }: {
   const operationRef = useRef(0);
   const requestRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
+  const promptRef = useRef<HTMLHeadingElement | null>(null);
   const card = cards[step];
   const isRoar = card.key === "roar";
 
@@ -65,6 +66,10 @@ export default function VoicePriming({ onStart, error }: {
     const timer = setTimeout(() => setPauseDone(true), 2500);
     return () => clearTimeout(timer);
   }, [isRoar, draft]);
+
+  useEffect(() => {
+    promptRef.current?.focus();
+  }, [step, julyRevealed]);
 
   function stopRecording() {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -173,10 +178,13 @@ export default function VoicePriming({ onStart, error }: {
     }
   }
 
-  const button = "rounded-full bg-amber-100 px-6 py-3 text-sm font-semibold text-slate-950 transition hover:bg-white disabled:opacity-50";
-  const secondary = "rounded-full border border-white/25 px-5 py-2.5 text-sm text-white transition hover:bg-white/10";
   const isVoiceCard = !["july", "quote", "journey"].includes(card.key);
   const sunrise = isRoar || card.key === "journey";
+  const calendar = "year" in card ? card : null;
+  const button = `rounded-full px-6 py-3 text-sm font-semibold transition disabled:opacity-50 ${
+    calendar ? "bg-[#2b2036] text-[#fff7e8] hover:bg-[#493754]" : "bg-amber-100 text-slate-950 hover:bg-white"
+  }`;
+  const secondary = "rounded-full border border-[#755d76] px-5 py-2.5 text-sm text-[#3f2d4b] transition hover:bg-[#e9ded8] disabled:opacity-50";
 
   return (
     <main className={`relative isolate grid h-dvh place-items-center overflow-y-auto overflow-x-hidden px-5 py-12 text-white ${
@@ -190,67 +198,88 @@ export default function VoicePriming({ onStart, error }: {
           <span className="absolute left-[calc(50%-0.9rem)] top-5 h-18 w-10 rounded-t-full bg-slate-950 motion-safe:animate-[manifest-merge-right_2s_ease-out_forwards]" />
         </div>
       )}
-      <section key={card.key} className="w-full max-w-xl rounded-3xl border border-white/15 bg-slate-950/35 p-7 text-center shadow-2xl backdrop-blur sm:p-12 motion-safe:animate-[manifest-reveal_550ms_ease-out]" aria-label="Manifest 2027 priming">
-        {card.key === "quote" ? (
-          <>
-            <blockquote className="mx-auto max-w-md font-outfit text-2xl leading-snug sm:text-3xl">
-              Whatever you can do, or dream you can do, begin it. Boldness has genius, power, magic in it. Begin it now.
-            </blockquote>
-            <p className="mt-5 text-sm text-amber-100/90">Adapted from John Anster’s translation of Goethe’s Faust</p>
-            <button type="button" className={`mt-8 ${button}`} onClick={() => next()}>Begin</button>
-          </>
-        ) : (
-          <>
-            {!sunrise && <p className="mb-4 text-sm text-amber-100/90">{"caption" in card ? card.caption : "Manifest 2027"}</p>}
-            <h1 className="font-outfit text-3xl leading-tight sm:text-4xl">{card.prompt}</h1>
-            {card.key === "july" && (
-              <>
-                {julyRevealed && <p className="mt-5 text-slate-200">A whole month in one breath? We’ll let July keep its secrets.</p>}
-                <button type="button" className={`mt-7 ${button}`} onClick={() => julyRevealed ? next() : setJulyRevealed(true)}>
-                  {julyRevealed ? "Continue" : "Turn the card"}
-                </button>
-              </>
-            )}
-            {card.key === "journey" && (
-              <>
-                <p className="mt-6 text-slate-200">From the end of 2026, back through the year, then towards the life you want in 2027.</p>
-                <ol className="mt-5 flex flex-wrap justify-center gap-3 text-sm text-amber-100">
-                  {["December", "After July", "Before July", "The beginning", "2027"].map((point, index) => (
-                    <li key={point} className="motion-safe:animate-[manifest-reveal_650ms_ease-out_both]" style={{ animationDelay: `${index * 180}ms` }}>{point}</li>
-                  ))}
-                </ol>
-                <button type="button" className={`mt-8 ${button}`} onClick={() => next()}>Step into 2027</button>
-              </>
-            )}
-            {isVoiceCard && (
-              <>
-                {isRoar && <p className="mt-5 text-slate-200">Say what you want, why it matters, and who you’re becoming. Give yourself a moment when you’re done.</p>}
-                {"pride" in card && (
-                  alternative ? <p className="mt-5 text-slate-200">A moment of bliss, a moment that made you happy, or a moment you felt free.</p>
-                    : <button type="button" className="mt-4 text-sm underline underline-offset-4" onClick={() => setAlternative(true)}>Try a different prompt</button>
-                )}
-                {draft && <blockquote className="mt-5 max-h-52 overflow-y-auto rounded-xl bg-black/30 px-4 py-3 text-slate-100">{draft}</blockquote>}
-                <div className="mt-7 flex flex-wrap justify-center gap-3">
-                  {status === "recording" ? (
-                    <button type="button" className={button} onClick={stopRecording}>Stop recording</button>
-                  ) : (
-                    <button type="button" className={draft ? secondary : button} onClick={() => void record()} disabled={status !== "idle" || starting}>
-                      {status === "requesting" ? "Waiting for microphone…" : status === "transcribing" ? "Transcribing…" : draft ? "Record again" : "Tap to record"}
-                    </button>
-                  )}
-                  {draft && (
-                    <button type="button" className={button} disabled={starting || (isRoar && !pauseDone)}
-                      onClick={() => isRoar ? void beginCall() : next(draft)}>
-                      {isRoar ? (starting ? "Opening…" : "Meet Hero") : "Continue"}
-                    </button>
-                  )}
-                </div>
-                {isRoar && draft && <p className="mt-4 text-xs text-slate-300">Your final vision board can be viewed by anyone with its link.</p>}
-              </>
-            )}
-          </>
+      <section className={`w-full text-center ${
+        calendar ? "priming-calendar max-w-lg" : "max-w-xl rounded-3xl border border-white/15 bg-slate-950/35 p-7 shadow-2xl backdrop-blur sm:p-12"
+      }`} aria-label="Manifest 2027 priming">
+        {calendar && (
+          <div className="priming-calendar-binding" aria-hidden="true">
+            <span />
+            <span />
+          </div>
         )}
-        {(fault || error) && <p role="alert" className="mt-5 text-sm text-rose-200">{fault || error}</p>}
+        <div key={card.key === "july" && julyRevealed ? "july-reveal" : card.key}
+          className={calendar ? "priming-calendar-page" : "motion-safe:animate-[manifest-reveal_550ms_ease-out]"}
+          data-priming-card={card.key}>
+          {calendar && (
+            <header className="priming-calendar-date">
+              <span>{calendar.caption}</span>
+              <span>{calendar.year}</span>
+            </header>
+          )}
+          <div className={calendar ? "px-6 pb-8 pt-10 sm:px-12 sm:pb-11 sm:pt-12" : undefined}>
+            {card.key === "quote" ? (
+              <>
+                <blockquote className="mx-auto max-w-md font-outfit text-2xl leading-snug sm:text-3xl">
+                  Whatever you can do, or dream you can do, begin it. Boldness has genius, power, magic in it. Begin it now.
+                </blockquote>
+                <p className="mt-5 text-sm text-amber-100/90">Adapted from John Anster’s translation of Goethe’s Faust</p>
+                <button type="button" className={`mt-8 ${button}`} onClick={() => next()}>Begin</button>
+              </>
+            ) : (
+              <>
+                <h1 ref={promptRef} tabIndex={-1} className="font-outfit text-3xl leading-tight focus:outline-none sm:text-4xl">
+                  {card.key === "july" && julyRevealed ? "Let’s turn the page." : card.prompt}
+                </h1>
+                {card.key === "july" && (
+                  <>
+                    {julyRevealed && <p className="mt-5 text-[#574359]">A whole month in one breath? We’ll let July keep its secrets.</p>}
+                    <button type="button" className={`mt-7 ${button}`} onClick={() => julyRevealed ? next() : setJulyRevealed(true)}>
+                      {julyRevealed ? "Continue" : "Turn the card"}
+                    </button>
+                  </>
+                )}
+                {card.key === "journey" && (
+                  <>
+                    <p className="mt-6 text-slate-200">From the end of 2026, back through the year, then towards the life you want in 2027.</p>
+                    <ol className="mt-5 flex flex-wrap justify-center gap-3 text-sm text-amber-100">
+                      {["December", "After July", "Before July", "The beginning", "2027"].map((point, index) => (
+                        <li key={point} className="motion-safe:animate-[manifest-reveal_650ms_ease-out_both]" style={{ animationDelay: `${index * 180}ms` }}>{point}</li>
+                      ))}
+                    </ol>
+                    <button type="button" className={`mt-8 ${button}`} onClick={() => next()}>Step into 2027</button>
+                  </>
+                )}
+                {isVoiceCard && (
+                  <>
+                    {isRoar && <p className="mt-5 text-[#574359]">Say what you want, why it matters, and who you’re becoming. Give yourself a moment when you’re done.</p>}
+                    {"pride" in card && (
+                      alternative ? <p className="mt-5 text-[#574359]">A moment of bliss, a moment that made you happy, or a moment you felt free.</p>
+                        : <button type="button" className="mt-4 text-sm underline underline-offset-4" onClick={() => setAlternative(true)}>Try a different prompt</button>
+                    )}
+                    {draft && <blockquote className="mt-5 max-h-48 overflow-y-auto rounded-xl border border-[#d9c8c1] bg-[#efe3da] px-4 py-3 text-[#3f2d4b]">{draft}</blockquote>}
+                    <div className="mt-7 flex flex-wrap justify-center gap-3">
+                      {status === "recording" ? (
+                        <button type="button" className={button} onClick={stopRecording}>Stop recording</button>
+                      ) : (
+                        <button type="button" className={draft ? secondary : button} onClick={() => void record()} disabled={status !== "idle" || starting}>
+                          {status === "requesting" ? "Waiting for microphone…" : status === "transcribing" ? "Transcribing…" : draft ? "Record again" : "Tap to record"}
+                        </button>
+                      )}
+                      {draft && (
+                        <button type="button" className={button} disabled={starting || (isRoar && !pauseDone)}
+                          onClick={() => isRoar ? void beginCall() : next(draft)}>
+                          {isRoar ? (starting ? "Opening…" : "Meet Hero") : "Continue"}
+                        </button>
+                      )}
+                    </div>
+                    {isRoar && draft && <p className="mt-4 text-xs text-[#574359]">Your final vision board can be viewed by anyone with its link.</p>}
+                  </>
+                )}
+              </>
+            )}
+            {(fault || error) && <p role="alert" className={`mt-5 text-sm ${calendar ? "text-rose-800" : "text-rose-200"}`}>{fault || error}</p>}
+          </div>
+        </div>
       </section>
     </main>
   );
