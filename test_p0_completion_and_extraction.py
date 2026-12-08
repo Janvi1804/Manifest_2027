@@ -5,6 +5,35 @@ import brain as brain_mod
 from brain import HeroBrain, _record_provider_cooldown, _PROVIDER_COOLDOWN_UNTIL, _PROVIDER_LAST_ERROR
 from config import CEREMONIAL_CLOSE_STATEMENT
 import miro_service
+from ceremony_priming import offer_tier
+
+
+def test_roar_greeting_reflects_spoken_evidence_and_keeps_priming_answered():
+    brain = HeroBrain({
+        "user_name": "Avery",
+        "pride2026": "I opened the neighborhood library.",
+        "pride2027": "I want to build a design studio.",
+        "priming": {
+            "ritual": "A walk every morning.",
+            "before_gratitude": "I am thankful to Mira.",
+            "dream": "A design studio.",
+        },
+        "roar": "I want to build a design studio because creative independence matters to me.",
+    })
+    result = brain.process_turn()
+    assert result["hero_response"].startswith("I heard you say, “I want to build a design studio.”")
+    assert result["hero_response"].endswith("a builder who brings it to life.")
+    assert "?" not in result["hero_response"]
+    assert result["manifestation_board"]["grounding_story"] == ""
+    assert not brain._filter_reply_questions("Who are you thankful to?", "I am still thinking.")
+    assert not brain._filter_reply_questions("What do you want for 2027?", "I am still thinking.")
+    assert brain._filter_reply_questions("Where are you in that scene?", "I can picture it.")
+    prompt = brain._build_llm_prompt("Let’s keep going.", {}, {})
+    assert "A walk every morning." in prompt
+    assert "I am thankful to Mira." in prompt
+    assert "an exact phrase" not in result["hero_response"]
+    assert offer_tier(brain.context["roar"]) == "higher"
+    assert offer_tier("More calm.") == "baseline"
 
 
 def test_architect_transcript_keeps_the_confirmed_name_and_last_story_through_miro(monkeypatch):

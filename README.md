@@ -57,6 +57,8 @@ Hero listens not just to words, but to the **emotional frequency** of the human 
 
 - **Dynamic SSML Voice Modulation**: When the user sounds vulnerable or exhausted, Edge-TTS dynamically reduces speaking rate (`-8%` to `-12%`) and lowers pitch to soothe. When the user speaks with bold audacity, the voice accelerates with resonant command.
 - **Dynamic Visual Aura**: The Celestial Orb's aura and orbital rings shift color in real-time according to the detected emotion.
+
+- **Voice priming**: The web flow starts with email and tap-to-record notes. The 2027 speech opens Hero's live conversation and informs the three in-app takeaways.
 - **Zero-Latency Barge-In (<10ms)**: If you speak or type while Hero is talking, audio cuts immediately and Hero seamlessly integrates your interruption (`"Got you"`, `"Understood"`).
 - **7-Stage Ceremonial Dialogue Engine**:
   1. **Open**: Welcome ritual to dream out loud.
@@ -66,7 +68,7 @@ Hero listens not just to words, but to the **emotional frequency** of the human 
   5. **Grounding**: Uncovering real past proof of diligence.
   6. **Mirror Revelation**: Sacred pause and reflection of core qualities.
   7. **Exact Ceremonial Close**:
-     > *"Consider your manifestation ready. We'll come back to you within the next 15 days with a surprise."*
+     > *"Consider your manifestation ready. Your voice coach, recommendations, and daily practice are here for you."*
 - **Zero Subscription Cost**: Powered by Edge-TTS neural models (`en-US-ChristopherNeural`, `hi-IN-MadhurNeural`, `en-US-AvaNeural`).
 
 ---

@@ -45,6 +45,8 @@ export interface CeremonyContext {
   pride2026: string;
   pride2027: string;
   coreQualities: string[];
+  priming?: Record<string, string>;
+  roar?: string;
 }
 
 export interface ChatMessage {

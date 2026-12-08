@@ -254,3 +254,17 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.5);
 }
+@keyframes manifest-reveal {
+  from { opacity: 0; transform: translateY(0.6rem); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes manifest-merge-left {
+  from { transform: translateX(-2rem); }
+  to { transform: translateX(0.5rem); }
+}
+
+@keyframes manifest-merge-right {
+  from { transform: translateX(2rem); }
+  to { transform: translateX(-0.3rem); }
+}

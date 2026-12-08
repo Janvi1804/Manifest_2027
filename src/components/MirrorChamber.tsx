@@ -2,7 +2,8 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import EmailEntryModal from "@/components/EmailEntryModal";
-import PreCallQuestionnaire from "@/components/PreCallQuestionnaire";
+import VoicePriming from "@/components/VoicePriming";
+import CeremonyTakeaways from "@/components/CeremonyTakeaways";
 import VisionBoard from "@/components/VisionBoard";
 import type {
   CeremonyContext,
@@ -199,8 +200,8 @@ export default function MirrorChamber() {
   const [onboardingError, setOnboardingError] = useState("");
   const [activeTab, setActiveTab] = useState<"call" | "board">("call");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [onboardingStep, setOnboardingStep] = useState<"email" | "questionnaire" | "conversation">("email");
-  const showQuestionnaire = onboardingStep === "questionnaire";
+  const [onboardingStep, setOnboardingStep] = useState<"email" | "priming" | "conversation">("email");
+  const showPriming = onboardingStep === "priming";
   const [chatText, setChatText] = useState("");
   const [chatPlaceholder, setChatPlaceholder] = useState(
     "Type a thought or speak freely..."
@@ -1992,8 +1993,8 @@ export default function MirrorChamber() {
   };
 
   const startCall = async (activeCtx: CeremonyContext) => {
-    if (startingCallRef.current || !showQuestionnaire || !boardEmail || isCallActiveRef.current ||
-        !activeCtx.user_name || !activeCtx.current_mood || !activeCtx.pride2026 || !activeCtx.pride2027) {
+    if (startingCallRef.current || !showPriming || !boardEmail || isCallActiveRef.current ||
+        !activeCtx.user_name || !activeCtx.pride2026 || !activeCtx.pride2027 || !activeCtx.roar) {
       return;
     }
 
@@ -2147,10 +2148,7 @@ export default function MirrorChamber() {
   };
 
   const openOnboarding = () => {
-    if (showQuestionnaire) {
-      document.getElementById("pre-call-name")?.focus();
-      return;
-    }
+    if (showPriming) return;
     setActiveTab("call");
     setBoardEmail("");
     setOnboardingStep("email");
@@ -2220,6 +2218,10 @@ export default function MirrorChamber() {
 
     sendTurn(val, false, 0.0, true);
   };
+
+  if (showPriming) {
+    return <VoicePriming onStart={startCall} error={onboardingError} />;
+  }
 
   return (
     <>
@@ -2485,6 +2487,7 @@ export default function MirrorChamber() {
 
           {onboardingStep === "conversation" && isCeremonyFinished && (
             <div className={activeTab === "board" ? "flex-1 min-h-0 overflow-y-auto p-5 md:p-6" : "hidden"}>
+              {context.roar && <CeremonyTakeaways board={boardData} context={context} />}
               <VisionBoard
                 key={sessionId}
                 board={boardData}
@@ -2503,15 +2506,6 @@ export default function MirrorChamber() {
             ref={dialogueContainerRef}
             className="flex-1 min-h-0 overflow-y-auto p-5 md:p-6 space-y-4"
           >
-            {showQuestionnaire && (
-              <>
-                <PreCallQuestionnaire
-                  initialContext={EMPTY_CEREMONY_CONTEXT}
-                  onSubmitAndStart={(details) => void startCall(details)}
-                />
-                {onboardingError && <p role="alert" className="text-sm text-rose-700">{onboardingError}</p>}
-              </>
-            )}
             {onboardingStep === "conversation" && messages.length === 0 && (
               <div className="h-full min-h-[220px] flex flex-col items-center justify-center text-center px-6 py-10 space-y-2">
                 <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-cyan-500/15 to-purple-500/15 border border-cyan-200/60 flex items-center justify-center text-lg">
@@ -2612,7 +2606,7 @@ export default function MirrorChamber() {
           onContinue={(email) => {
             if (!email) return;
             setBoardEmail(email);
-            setOnboardingStep("questionnaire");
+            setOnboardingStep("priming");
           }}
         />
       )}

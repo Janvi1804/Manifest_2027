@@ -19,7 +19,7 @@ export default function EmailEntryModal({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const address = email.trim();
+    const address = String(new FormData(event.currentTarget).get("email") ?? "").trim();
     if (address) onContinue(address);
   }
 
@@ -27,7 +27,6 @@ export default function EmailEntryModal({
     <dialog
       ref={dialog}
       aria-labelledby="email-modal-title"
-      aria-describedby="email-modal-description"
       onCancel={(event) => event.preventDefault()}
       className="m-auto max-h-[calc(100dvh_-_2rem)] w-[calc(100%_-_2rem)] max-w-md rounded-3xl border border-slate-200 bg-white p-6 text-slate-800 shadow-xl backdrop:bg-slate-900/55 backdrop:backdrop-blur-sm sm:p-8"
     >
@@ -35,14 +34,12 @@ export default function EmailEntryModal({
         <div className="space-y-2">
           <p className="text-xs font-semibold uppercase tracking-wider text-cyan-700">Manifest 2027</p>
           <h2 id="email-modal-title" className="text-2xl font-bold tracking-tight">Add your email</h2>
-          <p id="email-modal-description" className="text-sm text-slate-600">
-            Your email connects your questionnaire, conversation and vision board to your session. Anyone with the vision board link can view it.
-          </p>
         </div>
         <div className="space-y-1.5">
           <label htmlFor="entry-email" className="block text-sm font-semibold">Email address</label>
           <input
             id="entry-email"
+            name="email"
             type="email"
             autoComplete="email"
             maxLength={254}

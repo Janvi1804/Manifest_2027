@@ -40,6 +40,7 @@ from dashboard_capture import (
     authorized_session, capture, capture_enabled, publish_miro_view,
     session_id as dashboard_session_id, sign_session, valid_email,
 )
+from ceremony_priming import offer_tier, roar_text
 
 # Error tracking: fully opt-in via SENTRY_DSN. Without it this is a no-op, so an app with no
 # DSN configured (local dev, or before the team sets one up) behaves exactly as before --
@@ -270,7 +271,11 @@ async def start_dashboard_session(req: DashboardStartRequest):
         return JSONResponse({"error": "A valid session and email are required."}, status_code=400)
     if not capture_enabled():
         return {"token": None}
-    if not await capture(DASHBOARD_AGENT, session, "start", email=email, answers=req.answers):
+    answers = dict(req.answers)
+    roar = roar_text(answers)
+    if roar:
+        answers["offer_tier"] = offer_tier(roar)
+    if not await capture(DASHBOARD_AGENT, session, "start", email=email, answers=answers):
         return JSONResponse({"error": "Could not save the session. Please retry."}, status_code=503)
     return {"token": sign_session(session)}
 

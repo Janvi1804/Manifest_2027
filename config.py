@@ -22,8 +22,9 @@ SAMPLE_RATE = 24000
 CHANNELS = 1
 
 # Master Prompt & Ceremonial Close
-CEREMONIAL_CLOSE_STATEMENT = (
-    "Consider your manifestation ready. We'll come back to you within the next 15 days with a surprise."
+CEREMONIAL_CLOSE_STATEMENT = "Consider your manifestation ready."
+PRIMED_CLOSE_STATEMENT = (
+    "Consider your manifestation ready. Your voice coach, recommendations, and daily practice are here for you."
 )
 
 # Helper to load .env safely without third-party dependencies

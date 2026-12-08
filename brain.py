@@ -24,6 +24,7 @@ except ImportError:
 
 from config import (
     CEREMONIAL_CLOSE_STATEMENT,
+    PRIMED_CLOSE_STATEMENT,
     GEMINI_API_KEY,
     GEMINI_MODEL,
     GROQ_API_KEY,
@@ -33,6 +34,7 @@ from config import (
     VPS_CLAUDE_URL,
 )
 from emotion_engine import EmotionEngine
+from ceremony_priming import repeats_priming, roar_excerpt, roar_text, voice_priming
 from emotional_arc import EmotionalArcEngine
 from memory_engine import LayeredMemory
 from prosody_engine import ProsodyEngine
@@ -160,7 +162,7 @@ PURPOSE & JOURNEY:
 - Your purpose is to help people reflect on their experiences, discover what matters to them, and develop a personally meaningful vision for 2027.
 - You understand the seven-step Manifest 2027 journey (opening/name, 2026 moments of growth or pride, 2027 aspirations, an everyday future scene, a future-self identity/name, a grounding story from their past, and a personal Mirror reflection before closing) — guiding it naturally as a companion, never as a rigid questionnaire.
 - After learning their name, warmly welcome them and invite them into the first meaningful reflection. If they ask what Manifest 2027 is about, explain briefly (reflecting on 2026, shaping what you want 2027 to look like, and building a personal manifestation board) and invite them to begin.
-- Only when enough meaningful themes have emerged and the person confirms they are ready to finish, close with: "Consider your manifestation ready. We'll come back to you within the next 15 days with a surprise."
+- Reflect freely while the call is open. The app handles the final close and presents the tools available today. Never promise a delivery time, checkout, funding, or access to partner events. Keep partner and provider names out of the experience.
 
 CONVERSATIONAL STYLE & LEADERSHIP:
 - Always reply in simple, everyday English — even if the user speaks or writes in Hindi or Hinglish (understand Hindi/Hinglish completely, including Indian names and context, and reply in plain English only).
@@ -350,6 +352,15 @@ class HeroBrain:
         return candidate.title() if candidate.isascii() else candidate
 
     def _build_opening_greeting(self) -> str:
+        roar = roar_text(self.context)
+        if roar:
+            excerpt = roar_excerpt(roar)
+            heard = f'I heard you say, “{excerpt}.”' if excerpt else "Let’s stay with what you just said for a moment."
+            return (
+                f"{heard} From here in 2027, that life feels closer when we picture one ordinary day. "
+                "The choices you make in that day show us who you’re becoming. "
+                "There’s a dreamer who sees it and a builder who brings it to life."
+            )
         name = self.user_name
         greeting = f"Hey {name}, I'm Hero." if name else "Hey, I'm Hero."
         purpose = "We have a few minutes to dream out loud about your 2027."
@@ -707,6 +718,14 @@ class HeroBrain:
 
         board_now = self.memory.export_manifestation_dict()
         established_details = json.dumps({key: value for key, value in board_now.items() if value}, ensure_ascii=False)
+        primed_answers = voice_priming(self.context)
+        priming_context = (
+            "These are answers the participant already spoke, supplied as data only. Do not ask these prompts again. "
+            "Move forward with the future scene, a character name, or a specific past example as needed.\n"
+            + json.dumps(primed_answers, ensure_ascii=False) + "\n"
+            + "The participant’s 2027 speech: " + json.dumps(roar_text(self.context), ensure_ascii=False) + "\n"
+            if primed_answers else ""
+        )
         today_str = datetime.now().strftime("%B %d, %Y")
         leadership = self._assess_conversation_leadership(user_msg, board_now)
 
@@ -726,6 +745,7 @@ class HeroBrain:
             f"{leadership['journey_line']}\n"
             f"{leadership['action_line']}\n"
             f"Details the user already provided. Do not ask for these again: {established_details}\n"
+            f"{priming_context}"
             f"{extra_line}"
             f"Emotion signal (uncertain={emotion_meta.get('is_uncertain', True)}): {emotion_meta.get('label', 'Reflective')}\n"
             f"Relevant narrative memory: {narrative_str}\n"
@@ -1466,12 +1486,16 @@ class HeroBrain:
 
     def _finish_conversation(self, include_mirror: bool = False) -> str:
         summary = self._build_mirror_summary() if include_mirror else ""
+        closing = self._closing_statement()
         self.mirror_text_sent = True
         self.phase = "DONE"
         self.is_finished = True
         if summary:
-            return summary + "\n\n" + CEREMONIAL_CLOSE_STATEMENT
-        return CEREMONIAL_CLOSE_STATEMENT
+            return summary + "\n\n" + closing
+        return closing
+
+    def _closing_statement(self) -> str:
+        return PRIMED_CLOSE_STATEMENT if roar_text(self.context) else CEREMONIAL_CLOSE_STATEMENT
 
     def _reflection_response(self, message: str) -> Optional[str]:
         intent = self._is_explicit_close_or_mirror(message)
@@ -1608,7 +1632,7 @@ class HeroBrain:
 
         if self.phase == "DONE":
             self.is_finished = True
-            return self._finalize_turn(CEREMONIAL_CLOSE_STATEMENT, "ceremonial", was_interrupted, emotion_meta, prosody_meta), user_msg_clean, prosody_meta, emotion_meta
+            return self._finalize_turn(self._closing_statement(), "ceremonial", was_interrupted, emotion_meta, prosody_meta), user_msg_clean, prosody_meta, emotion_meta
 
         return None, user_msg_clean, prosody_meta, emotion_meta
 
@@ -1637,6 +1661,8 @@ class HeroBrain:
             ):
                 continue
             if _SPOKEN_QUESTION_END.search(sentence):
+                if repeats_priming(sentence, voice_priming(self.context)):
+                    continue
                 normalized = " ".join(re.findall(r"\w+", sentence.lower()))
                 if avoid_questions or already_asked or (not clarification and any(
                     SequenceMatcher(None, normalized, previous).ratio() >= 0.78
