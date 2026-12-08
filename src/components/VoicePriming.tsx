@@ -23,7 +23,7 @@ type Stage = "idle" | "requesting" | "recording" | "transcribing";
 
 function spokenName(text: string) {
   return text.replace(/^(?:(?:hi|hey|hello)[,!.]?\s+)?(?:my name is |call me |i['’]m |i am )/i, "")
-    .replace(/[.!?]+$/, "").trim().slice(0, 60);
+    .replace(/[.!?]+$/, "").replace(/\s+/g, " ").trim().slice(0, 60);
 }
 
 export default function VoicePriming({ onStart, error }: {
@@ -33,6 +33,7 @@ export default function VoicePriming({ onStart, error }: {
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [draft, setDraft] = useState("");
+  const [typing, setTyping] = useState(false);
   const [status, setStatus] = useState<Stage>("idle");
   const [fault, setFault] = useState("");
   const [julyRevealed, setJulyRevealed] = useState(false);
@@ -46,8 +47,14 @@ export default function VoicePriming({ onStart, error }: {
   const requestRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   const promptRef = useRef<HTMLHeadingElement | null>(null);
+  const answerRef = useRef<HTMLTextAreaElement | null>(null);
   const card = cards[step];
   const isRoar = card.key === "roar";
+  let prompt: string = card.prompt;
+  if (card.key === "july" && julyRevealed) prompt = "Let’s turn the page.";
+  if (isRoar && typing) prompt = "Write your 2027 dream as a speech.";
+  const answer = draft.trim();
+  const hasAnswer = Boolean(card.key === "name" ? spokenName(answer) : answer);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -62,14 +69,18 @@ export default function VoicePriming({ onStart, error }: {
   }, []);
 
   useEffect(() => {
-    if (!isRoar || !draft) return;
+    if (!isRoar || !answer || typing || status !== "idle") return;
     const timer = setTimeout(() => setPauseDone(true), 2500);
     return () => clearTimeout(timer);
-  }, [isRoar, draft]);
+  }, [isRoar, answer, typing, status]);
 
   useEffect(() => {
     promptRef.current?.focus();
   }, [step, julyRevealed]);
+
+  useEffect(() => {
+    if (typing) answerRef.current?.focus();
+  }, [typing]);
 
   function stopRecording() {
     if (timerRef.current) clearTimeout(timerRef.current);
@@ -80,7 +91,6 @@ export default function VoicePriming({ onStart, error }: {
     if (status !== "idle") return;
     const operation = ++operationRef.current;
     setFault("");
-    setDraft("");
     setPauseDone(false);
     setStatus("requesting");
     try {
@@ -171,7 +181,7 @@ export default function VoicePriming({ onStart, error }: {
         pride2027: answers.dream,
         coreQualities: [],
         priming: Object.fromEntries(Object.entries(answers).filter(([key]) => key !== "name")),
-        roar: draft,
+        roar: answer,
       });
     } finally {
       if (mountedRef.current) setStarting(false);
@@ -228,7 +238,7 @@ export default function VoicePriming({ onStart, error }: {
             ) : (
               <>
                 <h1 ref={promptRef} tabIndex={-1} className="font-outfit text-3xl leading-tight focus:outline-none sm:text-4xl">
-                  {card.key === "july" && julyRevealed ? "Let’s turn the page." : card.prompt}
+                  {prompt}
                 </h1>
                 {card.key === "july" && (
                   <>
@@ -251,28 +261,49 @@ export default function VoicePriming({ onStart, error }: {
                 )}
                 {isVoiceCard && (
                   <>
-                    {isRoar && <p className="mt-5 text-[#574359]">Say what you want, why it matters, and who you’re becoming. Give yourself a moment when you’re done.</p>}
+                    {isRoar && <p className="mt-5 text-[#574359]">Share what you want, why it matters, and who you’re becoming. Give yourself a moment when you’re done.</p>}
                     {"pride" in card && (
                       alternative ? <p className="mt-5 text-[#574359]">A moment of bliss, a moment that made you happy, or a moment you felt free.</p>
                         : <button type="button" className="mt-4 text-sm underline underline-offset-4" onClick={() => setAlternative(true)}>Try a different prompt</button>
                     )}
-                    {draft && <blockquote className="mt-5 max-h-48 overflow-y-auto rounded-xl border border-[#d9c8c1] bg-[#efe3da] px-4 py-3 text-[#3f2d4b]">{draft}</blockquote>}
+                    {typing ? (
+                      <div className="mt-5 text-left">
+                        <label htmlFor="priming-answer" className="sr-only">Your answer</label>
+                        <textarea
+                          id="priming-answer"
+                          ref={answerRef}
+                          rows={card.key === "name" ? 1 : isRoar ? 5 : 3}
+                          maxLength={card.key === "name" ? 60 : isRoar ? 2400 : 800}
+                          placeholder={card.key === "name" ? "Your name" : "Type your answer"}
+                          value={draft}
+                          onChange={event => setDraft(event.target.value)}
+                          disabled={starting}
+                          className="block w-full resize-y rounded-xl border border-[#b8a2a6] bg-white/70 px-4 py-3 text-[#30223a] placeholder:text-[#68566b] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#755d76]"
+                        />
+                      </div>
+                    ) : draft && <blockquote className="mt-5 max-h-48 overflow-y-auto rounded-xl border border-[#d9c8c1] bg-[#efe3da] px-4 py-3 text-[#3f2d4b]">{draft}</blockquote>}
                     <div className="mt-7 flex flex-wrap justify-center gap-3">
-                      {status === "recording" ? (
+                      {!typing && (status === "recording" ? (
                         <button type="button" className={button} onClick={stopRecording}>Stop recording</button>
                       ) : (
                         <button type="button" className={draft ? secondary : button} onClick={() => void record()} disabled={status !== "idle" || starting}>
                           {status === "requesting" ? "Waiting for microphone…" : status === "transcribing" ? "Transcribing…" : draft ? "Record again" : "Tap to record"}
                         </button>
-                      )}
-                      {draft && (
-                        <button type="button" className={button} disabled={starting || (isRoar && !pauseDone)}
-                          onClick={() => isRoar ? void beginCall() : next(draft)}>
+                      ))}
+                      {(typing || hasAnswer) && (
+                        <button type="button" className={button} disabled={!hasAnswer || starting || status !== "idle" || (isRoar && !typing && !pauseDone)}
+                          onClick={() => isRoar ? void beginCall() : next(answer)}>
                           {isRoar ? (starting ? "Opening…" : "Meet Hero") : "Continue"}
                         </button>
                       )}
+                      <button type="button" className={secondary} disabled={status !== "idle" || starting} onClick={() => {
+                        setFault("");
+                        setTyping(!typing);
+                      }}>
+                        {typing ? "Record instead" : "Type instead"}
+                      </button>
                     </div>
-                    {isRoar && draft && <p className="mt-4 text-xs text-[#574359]">Your final vision board can be viewed by anyone with its link.</p>}
+                    {isRoar && hasAnswer && <p className="mt-4 text-xs text-[#574359]">Your final vision board can be viewed by anyone with its link.</p>}
                   </>
                 )}
               </>
